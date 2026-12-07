@@ -27,6 +27,7 @@ Handles all authentication, user profiles, and admin user management.
 | | | | |
 | PATCH | /api/user/profile/update/ | [Update reader profile](#update-profile) | Yes |
 | PATCH | /api/user/default-role/update/ | [Update default login role](#update-default-login-role) | Yes |
+| PATCH | /api/user/reading-preferences/ | [Update reading preferences](#update-reading-preferences) | Yes |
 | PATCH | /api/user/admin-profile/update/ | [Update admin profile](#update-admin-profile) | Yes |
 | PATCH | /api/user/author-profile/update/ | [Update author profile](#update-author-profile-author-side) | Yes |
 | PATCH | /api/user/moderator-profile/update/ | [Update moderator profile](#update-moderator-profile) | Yes |
@@ -273,7 +274,10 @@ None
         "username": null,
         "avatar_url": null,
         "bio": null,
-        "created_at": "2026-04-08T12:00:00Z"
+        "created_at": "2026-04-08T12:00:00Z",
+        "reading_theme": "dark",
+        "reading_font_size": 18,
+        "shelf_sort": "recent"
     },
     "wallet": {
         "quill_balance": 0,
@@ -653,6 +657,41 @@ Content-Type     application/json
 - Once set the login gate will be skipped and user will be routed directly to this role on login
 - User can always change back to reader or any other role they have
 - Valid roles: reader, free_author, author, moderator, admin
+
+---
+
+### Update reading preferences
+`PATCH /api/user/reading-preferences/`
+#### Headers:
+```
+Authorization    Bearer <access_token>
+Content-Type     application/json
+```
+#### Body (all optional — send only what changed):
+```json
+{
+    "reading_theme": "dark",
+    "reading_font_size": 18,
+    "shelf_sort": "recent"
+}
+```
+#### Success response 200:
+```json
+{
+    "reading_theme": "dark",
+    "reading_font_size": 18,
+    "shelf_sort": "recent"
+}
+```
+#### Error response 400:
+```json
+{"shelf_sort": ["Invalid shelf sort."]}
+```
+#### Notes:
+- Stored on `UserProfile` and returned in the `profile` object of `/me/`, so the settings follow the reader across devices
+- `reading_theme`: light, dark (default), sepia, amoled
+- `reading_font_size`: 12–32 (default 18)
+- `shelf_sort` — the app's default shelf order: `recent` (default, last read then added), `read_old` (least recently read), `added_new`, `added_old`, `az`, `za` (by title). The shelf's own sort button is a one-off and doesn't call this
 
 ---
 

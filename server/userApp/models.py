@@ -81,6 +81,20 @@ class UserProfile(models.Model):
         default='dark'
     )
     reading_font_size = models.PositiveSmallIntegerField(default=18)
+    # Default order for the reader's shelf in the app. 'recent' matches the
+    # shelf endpoint's own order (last read, then added).
+    shelf_sort = models.CharField(
+        max_length=10,
+        choices=[
+            ('recent', 'Recently read'),
+            ('read_old', 'Least recently read'),
+            ('added_new', 'Recently added'),
+            ('added_old', 'Oldest added'),
+            ('az', 'Title A – Z'),
+            ('za', 'Title Z – A'),
+        ],
+        default='recent'
+    )
 
     def __str__(self):
         return f'{self.user.email} profile'

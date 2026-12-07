@@ -96,7 +96,7 @@ class RegisterSerializer(serializers.ModelSerializer):
 class UserProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserProfile
-        fields = ['username', 'first_name', 'last_name', 'avatar_url', 'bio', 'created_at', 'reading_theme', 'reading_font_size']
+        fields = ['username', 'first_name', 'last_name', 'avatar_url', 'bio', 'created_at', 'reading_theme', 'reading_font_size', 'shelf_sort']
 
 
 class UserWalletSerializer(serializers.ModelSerializer):
@@ -238,10 +238,16 @@ class ReadingPreferencesSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = UserProfile
-        fields = ['reading_theme', 'reading_font_size']
+        fields = ['reading_theme', 'reading_font_size', 'shelf_sort']
 
     def validate_reading_theme(self, value):
         valid = dict(UserProfile._meta.get_field('reading_theme').choices)
         if value not in valid:
             raise serializers.ValidationError('Invalid theme.')
+        return value
+
+    def validate_shelf_sort(self, value):
+        valid = dict(UserProfile._meta.get_field('shelf_sort').choices)
+        if value not in valid:
+            raise serializers.ValidationError('Invalid shelf sort.')
         return value
