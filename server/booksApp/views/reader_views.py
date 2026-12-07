@@ -16,6 +16,30 @@ from currencyApp.models import Transaction
 from statsApp.utils import record_daily_activity
 
 
+# ─── Hidden Books ────────────────────────────────────────────────────────────
+
+HIDDEN_BOOK_UNLOCK_MESSAGE = 'This book is no longer available for new unlocks.'
+
+
+def reader_can_access_book(user, book):
+    """
+    Reader-side access to a book. Same rules for every user -- the reader
+    side always treats the requester as a reader (author/admin previews are
+    a separate feature, not built yet).
+
+    - Approved + visible: everyone.
+    - Approved + hidden (is_visible=False): only readers who already have it
+      on their shelf. They keep free and already-unlocked chapters; new
+      unlocks are refused (see chapter_read / chapter_unlock).
+    - Not approved: nobody.
+    """
+    if book.status != 'approved':
+        return False
+    if book.is_visible:
+        return True
+    return UserBook.objects.filter(user=user, book=book).exists()
+
+
 # ─── Reading Sequence Assembly ───────────────────────────────────────────────
 
 PAGE_TYPE_LABELS = {
@@ -176,9 +200,12 @@ def my_library_book_detail(request, book_id):
             'keywords__keyword',
         ),
         id=book_id,
-        is_visible=True,
-        status='approved',
     )
+
+    # Hidden books stay readable for readers who already have them shelved;
+    # 404 (not 403) for everyone else so a hidden book's existence isn't revealed.
+    if not reader_can_access_book(request.user, book):
+        return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     chapters = Chapter.objects.filter(
         book=book,
@@ -214,6 +241,10 @@ def my_library_book_detail(request, book_id):
         if item['type'] == 'chapter' and item['is_read']:
             resume_index = i
     data['resume_index'] = resume_index
+
+    # False when the book is hidden: free + already-unlocked chapters still
+    # read, but locked chapters can't be unlocked anymore.
+    data['unlocks_available'] = book.is_visible
 
     user_book = UserBook.objects.filter(user=request.user, book=book).first()
     data['in_shelf'] = user_book is not None
@@ -272,12 +303,16 @@ def chapter_read(request, chapter_id):
     """
     Returns chapter content if accessible.
     Returns 402 with cost info if chapter needs unlocking.
+    Returns 403 (unavailable) if the chapter is locked and the book is hidden.
     """
     chapter = get_object_or_404(
         Chapter.objects.select_related('book'),
         id=chapter_id,
         status='published'
     )
+
+    if not reader_can_access_book(request.user, chapter.book):
+        return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     progress = UserReadingProgress.objects.filter(
         user=request.user, chapter=chapter
@@ -306,6 +341,13 @@ def chapter_read(request, chapter_id):
 
         serializer = ChapterReadSerializer(chapter)
         return Response(serializer.data)
+
+    # Locked chapter in a hidden book -- no new unlocks, so don't offer one.
+    if not chapter.book.is_visible:
+        return Response(
+            {'unavailable': True, 'detail': HIDDEN_BOOK_UNLOCK_MESSAGE},
+            status=status.HTTP_403_FORBIDDEN
+        )
 
     serializer = ChapterLockedSerializer(chapter)
     return Response(
@@ -336,8 +378,19 @@ def chapter_unlock(request, chapter_id):
         status='published'
     )
 
+    if not reader_can_access_book(request.user, chapter.book):
+        return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+
     if chapter.is_free:
         return Response({'detail': 'This chapter is free — use the read endpoint directly.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    # Hidden books: readers keep what they already have, but nothing new can
+    # be unlocked (this also stops auto-unlock, which calls this endpoint).
+    if not chapter.book.is_visible:
+        return Response(
+            {'unavailable': True, 'detail': HIDDEN_BOOK_UNLOCK_MESSAGE},
+            status=status.HTTP_403_FORBIDDEN
+        )
 
     cost = chapter.unlock_cost
     if cost <= 0:

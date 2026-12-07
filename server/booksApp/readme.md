@@ -1774,10 +1774,31 @@ None
     }
 }
 ```
+#### Unavailable response 403 (locked chapter in a hidden book):
+```json
+{
+    "unavailable": true,
+    "detail": "This book is no longer available for new unlocks."
+}
+```
 #### Notes:
 - Free chapters auto-create a `UserReadingProgress` record and auto-add the book to the reader's library on first read
 - Already-unlocked chapters return content directly and mark `is_read`
 - Locked chapters never return content — frontend must call unlock first
+- Hidden books (see [Hidden books](#hidden-books-reader-side)): free and already-unlocked chapters still read; locked chapters return the 403 above instead of 402. Readers without the book on their shelf get 404
+
+---
+
+### Hidden books (reader side)
+Admins hide a book by setting `is_visible=False` (`books/admin/books/update/`). `reader_can_access_book()` in `views/reader_views.py` applies the same rules to every user — the reader side always treats the requester as a reader:
+
+- **Approved + visible:** everyone
+- **Approved + hidden:** only readers who already have it on their shelf (`UserBook`). Everyone else gets 404, so a hidden book's existence isn't revealed
+- **Not approved:** nobody
+
+Readers who keep access can read free chapters and chapters they already unlocked; nothing new can be unlocked (read returns 403 `unavailable`, unlock refuses — this also stops auto-unlock). The reader book detail (`GET /api/books/reader/library/book/<book_id>/`) returns `unlocks_available: false` for hidden books so the app can label locked chapters, and its `reading_sequence` carries each chapter's `is_unlocked` / `is_read` for this reader. Adding a hidden book to a library is still refused (visible books only).
+
+Author/admin previews of hidden books (read the whole book from the author or admin role, recorded nowhere) are planned, not built.
 
 ---
 
@@ -1824,6 +1845,7 @@ None
 - Auto-adds the book to the reader's library if not already there
 - Already-unlocked chapters return 200 with a message, no double charge
 - Free chapters return 400 — use the read endpoint directly, no unlock needed
+- Hidden books return 403 `{"unavailable": true, "detail": "This book is no longer available for new unlocks."}` and nothing is charged; readers without the book on their shelf get 404
 
 ---
 
