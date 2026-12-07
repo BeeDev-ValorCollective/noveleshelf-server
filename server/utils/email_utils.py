@@ -321,6 +321,10 @@ def _build_email_content(notification_code, user, triggered_by, context):
             'Novel eShelf — Author Reactivated',
             f'Author profile reactivated.\n\nAuthor: {user_email}\nReactivated by: {triggered_by_email}\n\nLog in to the admin dashboard for details.'
         ),
+        'account_reactivation_requested': (
+            'Novel eShelf — Account Reactivation Requested',
+            f'{user_email} was deactivated for not verifying their email and has asked to be reactivated.\n\nNote from user: {context.get("note") or "(none)"}\n\nOpen Reactivation Requests on the admin dashboard to reactivate them and send a new verification email.'
+        ),
     }
 
     return templates.get(notification_code, (None, None))
@@ -340,6 +344,7 @@ def _build_bell_message(notification_code, user, triggered_by, context):
         'flagged_content': f'New flagged {context.get("content_type", "content")} requires review',
         'author_deactivated': f'Author {user_email} has been deactivated',
         'author_reactivated': f'Author {user_email} has been reactivated',
+        'account_reactivation_requested': f'{user_email} requested account reactivation',
     }
 
     return messages.get(notification_code, 'You have a new notification')

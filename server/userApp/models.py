@@ -36,6 +36,13 @@ class User(AbstractUser):
     )
     is_verified = models.BooleanField(default=False)
     verification_grace_ends = models.DateTimeField(null=True, blank=True)
+    # Set when a deactivated, unverified user asks to be reactivated from the
+    # login screen (auth/request-reactivation/). Cleared when an admin uses
+    # "Reactivate and send verification email".
+    reactivation_requested_at = models.DateTimeField(null=True, blank=True)
+    # Optional note the user sent with their reactivation request (shown in
+    # the admin Reactivation Requests panel). Cleared with the request.
+    reactivation_note = models.TextField(blank=True, default='')
     # Terms agreements
     free_author_agreed_to_terms = models.BooleanField(default=False)
     free_author_agreed_at = models.DateTimeField(null=True, blank=True)

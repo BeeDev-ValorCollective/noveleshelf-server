@@ -18,4 +18,5 @@ urlpatterns = [
     path('deactivate-author/', admin_views.deactivate_author),
     path('reactivate-author/', admin_views.reactivate_author),
     path('resend-verification/', admin_views.admin_resend_verification),
+    path('reactivate-and-verify/', admin_views.reactivate_and_verify),
 ]

@@ -13,6 +13,7 @@ urlpatterns = [
     path('verify-email/', auth_views.verify_email),
     path('resend-verification/', auth_views.resend_verification),
     path('forgot-password/', auth_views.forgot_password),
+    path('request-reactivation/', auth_views.request_reactivation),
     path('reset-password/', auth_views.reset_password),
     path('create-handoff-token/', auth_views.create_handoff_token),
     path('exchange-handoff-token/', auth_views.exchange_handoff_token),

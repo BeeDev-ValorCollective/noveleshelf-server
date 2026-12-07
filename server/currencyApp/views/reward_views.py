@@ -14,6 +14,7 @@ from currencyApp.models import (
 )
 from userApp.models import UserWallet
 from statsApp.utils import log_event
+from utils.verification import verification_required_response
 
 
 REWARD_CYCLE_LENGTH = 28
@@ -97,6 +98,21 @@ def process_daily_login_reward(user):
         standard_reward = settings.daily_black_ink_reward if settings else 2
         reward_amount = _get_reward_amount(streak_day, standard_reward)
 
+        # Unverified users: the streak keeps counting, but the Black Ink is
+        # held as pending (no wallet credit, no Transaction) and paid out in
+        # one go by release_pending_login_rewards() when they verify.
+        if not user.is_verified:
+            reward.last_reward_date = today
+            reward.current_streak_day = streak_day
+            reward.pending_black_ink += reward_amount
+            reward.save(update_fields=[
+                'last_reward_date',
+                'current_streak_day',
+                'pending_black_ink',
+                'updated_at',
+            ])
+            return True
+
         wallet = UserWallet.objects.select_for_update().get(user=user)
         wallet.black_ink_balance += reward_amount
         wallet.save(update_fields=['black_ink_balance', 'updated_at'])
@@ -135,6 +151,40 @@ def process_daily_login_reward(user):
         )
 
     return True
+
+
+def release_pending_login_rewards(user):
+
+    #Pay out daily login Black Ink that was held while the user was
+    #unverified (see process_daily_login_reward). Called from verify_email.
+    #One Transaction for the whole held amount. Locked like the other
+    #currency operations so a double verify can't pay twice. No-ops safely
+    #when nothing is pending. Returns the amount released.
+    with transaction.atomic():
+        reward = DailyLoginReward.objects.select_for_update().filter(user=user).first()
+        if not reward or reward.pending_black_ink <= 0:
+            return 0
+
+        amount = reward.pending_black_ink
+
+        wallet = UserWallet.objects.select_for_update().get(user=user)
+        wallet.black_ink_balance += amount
+        wallet.save(update_fields=['black_ink_balance', 'updated_at'])
+
+        reward.total_earned += amount
+        reward.pending_black_ink = 0
+        reward.save(update_fields=['total_earned', 'pending_black_ink', 'updated_at'])
+
+        Transaction.objects.create(
+            user=user,
+            transaction_type='daily_login',
+            currency_type='black_ink',
+            amount=amount,
+            balance_after=wallet.black_ink_balance,
+            notes='Daily login rewards earned before email verification',
+        )
+
+    return amount
 
 
 def redeem_promo_code(user, code_input):
@@ -212,6 +262,10 @@ def redeem_promo_code_view(request):
     #giveaway card). Thin request/response wrapper around the
     #redeem_promo_code() business logic above -- keeps the logic itself
     #testable and reusable without a request object.
+    # Earning currency requires a verified email.
+    if not request.user.is_verified:
+        return verification_required_response('redeem promo codes')
+
     code_input = request.data.get('code')
     result = redeem_promo_code(request.user, code_input)
 

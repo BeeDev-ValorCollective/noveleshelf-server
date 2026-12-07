@@ -6,7 +6,9 @@ from userApp.models import EmailVerificationToken, PasswordResetToken
 
 def generate_verification_token(user):
     token = secrets.token_urlsafe(32)
-    expires_at = timezone.now() + timedelta(hours=24)
+    # 7 days to match the verification email text and the 7-day grace
+    # period before unverified accounts are deactivated (was 24 hours).
+    expires_at = timezone.now() + timedelta(days=7)
     
     EmailVerificationToken.objects.create(
         user=user,

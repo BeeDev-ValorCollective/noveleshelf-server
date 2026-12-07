@@ -14,6 +14,7 @@ from booksApp.views.public_views import format_book_summary
 from userApp.models import UserWallet
 from currencyApp.models import Transaction
 from statsApp.utils import record_daily_activity
+from utils.verification import verification_required_response
 
 
 # ─── Hidden Books ────────────────────────────────────────────────────────────
@@ -314,6 +315,10 @@ def chapter_read(request, chapter_id):
     if not reader_can_access_book(request.user, chapter.book):
         return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 
+    # Reading (free chapters included) requires a verified email.
+    if not request.user.is_verified:
+        return verification_required_response('read chapters')
+
     progress = UserReadingProgress.objects.filter(
         user=request.user, chapter=chapter
     ).first()
@@ -380,6 +385,10 @@ def chapter_unlock(request, chapter_id):
 
     if not reader_can_access_book(request.user, chapter.book):
         return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    # Spending currency requires a verified email.
+    if not request.user.is_verified:
+        return verification_required_response('unlock chapters')
 
     if chapter.is_free:
         return Response({'detail': 'This chapter is free — use the read endpoint directly.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -517,11 +526,14 @@ def reader_stats(request):
 
     login_reward = DailyLoginReward.objects.filter(user=request.user).first()
     login_streak = login_reward.current_streak_day if login_reward else 0
+    # Black Ink from daily logins held until the user verifies their email.
+    pending_login_reward = login_reward.pending_black_ink if login_reward else 0
 
     return Response({
         'books_read': books_read,
         'reading_streak': reading_streak,
         'login_streak': login_streak,
+        'pending_login_reward': pending_login_reward,
     })
 
 

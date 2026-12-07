@@ -22,6 +22,7 @@ Handles all authentication, user profiles, and admin user management.
 | POST | /api/auth/refresh/ | [Refresh Token](#refresh) | Yes - refresh token in body |
 | GET | /api/auth/verify-email/ | [Verify email address](#verify-email) | No |
 | POST | /api/auth/resend-verification/ | [Resend verification email](#resend-verification) | Yes |
+| POST | /api/auth/request-reactivation/ | [Request account reactivation](#request-reactivation) | No |
 | POST | /api/auth/forgot-password/ | [Request password reset](#forgot-password) | No |
 | POST | /api/auth/reset-password/ | [Reset password with token](#reset-password) | No |
 | | | | |
@@ -54,6 +55,7 @@ Handles all authentication, user profiles, and admin user management.
 | POST | /api/admin/users/reactivate-author/ | [Reactivate author profile](#reactivate-author) | Yes |
 | PATCH | /api/admin/users/free-author/update/ | [Admin update free author](#admin-update-free-author) | Yes |
 | POST | /api/admin/users/resend-verification/ | [Admin resend verification email](#admin-resend-verification) | Yes |
+| POST | /api/admin/users/reactivate-and-verify/ | [Reactivate and send verification email](#reactivate-and-verify) | Yes |
 
 ### Follow endpoints (`/api/follow/`)
 
@@ -220,7 +222,7 @@ Content-Type    application/json
 ```json
 400: {"error": "Email and password are required"}
 401: {"error": "Invalid credentials"}
-401: {"error": "Your account has been deactivated due to unverified email. Please use the resend verification option to reactivate your account."}
+401: {"error": "Your account was deactivated because your email wasn't verified. Request reactivation and an admin will send you a new verification email.", "code": "unverified_deactivated"}
 401: {"error": "Your account has been deactivated. Please contact support."}
 ```
 
@@ -360,9 +362,11 @@ None
 ```
 #### Notes:
 - No auth required — user clicks link from email
-- Token expires after 24 hours
+- Token expires after 7 days (matches the email text and the 7-day grace period; `utils/token_utils.py`)
 - Once used token cannot be used again
 - Frontend should call this endpoint when user lands on /verify-email?token=xyz
+- On success also pays out any pending referral reward (`apply_pending_referral_reward`) and daily login Black Ink held while unverified (`release_pending_login_rewards`)
+- What unverified users can do: browse, add books to their shelf, follow authors. Reading chapters and earning/spending currency return 403 `verification_required` (see booksApp / currencyApp READMEs)
 
 ---
 
@@ -390,8 +394,28 @@ None
 #### Notes:
 - Auth required — user must be logged in
 - Invalidates any existing unused tokens before sending new one
-- New token expires after 24 hours
+- New token expires after 7 days
 - Use this endpoint for the resend button on the verification reminder page
+
+---
+
+### Request reactivation
+For users deactivated by the nightly cron for not verifying their email (login returns 401 with `code: "unverified_deactivated"`). Public — the user can't log in.
+#### Body:
+```json
+{
+    "email": "user@example.com",
+    "note": "optional, max 500 chars"
+}
+```
+#### Success response 200 (always the same):
+```json
+{"message": "Thanks. If that account needs reactivating, an admin will review your request and send you a new verification email."}
+```
+#### Notes:
+- Only acts when the account exists, is inactive and is unverified: saves the note to `User.reactivation_note` (latest note always kept), sets `User.reactivation_requested_at` and sends the `account_reactivation_requested` notification (bell + email to all admins/moderators, with the note)
+- At most one admin notification per account per 24 hours; same response either way, so it can't be used to check whether an email has an account
+- Admins handle it with [Reactivate and send verification email](#reactivate-and-verify); `GET /api/admin/users/list/?reactivation_requested=true` lists pending requests
 
 ---
 
@@ -1398,6 +1422,8 @@ None
 role         filter by role: reader, author, free_author, any_author, admin, moderator
 is_active    filter by active status: true, false
 search       case-insensitive match on email
+is_verified  filter by email verification: true, false
+reactivation_requested   true = only users with a pending reactivation request
 order        newest (default), oldest, az, za — date_joined for newest/oldest, email for az/za
 page_size    10, 25, 50, or 100 — anything else falls back to 20
 page         page number, defaults to 1
@@ -1766,8 +1792,31 @@ Authorization     Bearer <access_token>
 #### Notes:
 - Admin access required
 - Invalidates any existing unused verification tokens before sending new one
-- New token expires after 24 hours
+- New token expires after 7 days
 - Use when a user reports not receiving their verification email or token has expired
+
+---
+
+### Reactivate and send verification email
+`POST /api/admin/users/reactivate-and-verify/` — admin only.
+#### Body:
+```json
+{"user_id": 5}
+```
+#### Success response 200:
+```json
+{"message": "user@example.com reactivated and a new verification email was sent.", "user": {...}}
+```
+#### Error responses:
+```json
+400: {"error": "user_id is required"}
+400: {"error": "User email is already verified -- use Reactivate instead"}
+403: {"error": "You do not have permission to perform this action"}
+404: {"error": "User not found"}
+```
+#### Notes:
+- For users deactivated for not verifying (usually from a [reactivation request](#request-reactivation))
+- Sets `is_active=True`, restarts the 7-day `verification_grace_ends` (otherwise the nightly cron would deactivate them again), clears `reactivation_requested_at` and `reactivation_note`, invalidates old verification tokens and sends a new verification email
 
 ---
 

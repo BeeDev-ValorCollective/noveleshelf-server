@@ -136,6 +136,10 @@ There's no dedicated endpoint for this — it's triggered as a side effect insid
 6. Write a `Transaction` with `transaction_type: daily_login`
 7. Return `True`
 
+**Unverified users:** the streak still advances, but the Black Ink is added to `DailyLoginReward.pending_black_ink` instead of the wallet (no `Transaction`, not counted in `total_earned`). When the user verifies their email, `verify_email` calls `release_pending_login_rewards(user)`, which credits the whole held amount in one locked transaction (`daily_login`, notes "Daily login rewards earned before email verification"). Ticking `is_verified` by hand in Django admin does **not** release it. Reader stats (`books/reader/stats/`) returns the held amount as `pending_login_reward`.
+
+**Verification gates:** earning or spending currency requires a verified email — `create_quill_checkout` and `redeem_promo_code_view` return 403 `{"verification_required": true, "detail": "Please verify your email to ..."}` (shared helper `utils/verification.py`). Referral rewards were already held until verification. Admin gifts/adjustments are not gated.
+
 **Why it fires on `/me/` instead of login:** mobile app sessions can stay logged in for days without hitting a literal "login" endpoint. Tying the reward to `/me/` (called on every app open / token refresh) ensures readers get credit for showing up daily regardless of platform.
 
 **Changing the reward amount:** edit the single `PlatformSettings` row in Django admin — no code or deploy needed. There should only ever be one `PlatformSettings` row (singleton pattern); if none exists, the reward falls back to a hardcoded default of `2`.
@@ -145,7 +149,7 @@ There's no dedicated endpoint for this — it's triggered as a side effect insid
 ## Models
 
 ### `DailyLoginReward`
-One-to-one with `User`. Tracks `last_reward_date` (used to prevent double-rewarding the same day) and a running `total_earned` lifetime counter.
+One-to-one with `User`. Tracks `last_reward_date` (used to prevent double-rewarding the same day), `current_streak_day`, a running `total_earned` lifetime counter (paid rewards only), and `pending_black_ink` (rewards held while unverified).
 
 ### `Transaction`
 The audit log. Every wallet change — earned or spent — gets a row here.

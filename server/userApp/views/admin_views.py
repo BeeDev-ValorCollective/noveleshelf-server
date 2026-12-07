@@ -8,6 +8,8 @@ from ..models import AdminProfile, AuthorProfile, ModeratorProfile, FreeAuthorPr
 from utils.email_utils import send_author_approved_email, send_author_deactivated_email, send_author_reactivated_email, send_notification, send_verification_email
 from django.db.models import Q
 from utils.admin_list import admin_order, admin_paginate
+from django.utils import timezone
+from datetime import timedelta
 import threading
 
 User = get_user_model()
@@ -344,6 +346,15 @@ def list_users(request):
     search = request.query_params.get('search', '').strip()
     if search:
         users = users.filter(email__icontains=search)
+
+    is_verified = request.query_params.get('is_verified')
+    if is_verified is not None:
+        users = users.filter(is_verified=is_verified.lower() == 'true')
+
+    # Users who asked to be reactivated from the login screen and haven't
+    # been handled yet (Reactivation Requests panel).
+    if request.query_params.get('reactivation_requested', '').lower() == 'true':
+        users = users.filter(reactivation_requested_at__isnull=False)
 
     users = admin_order(request, users, {
         'newest': '-date_joined',
@@ -757,4 +768,62 @@ def admin_resend_verification(request):
 
     return Response({
         'message': f'Verification email sent to {user.email}'
+    })
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def reactivate_and_verify(request):
+    """
+    One admin action for a user deactivated for not verifying their email
+    (usually from the Reactivation Requests panel): turn the account back on,
+    restart the 7-day verification grace period (otherwise the nightly
+    deactivate_unverified_users cron would deactivate them again), clear the
+    reactivation request, and send a fresh verification email.
+    """
+    if not request.user.is_staff:
+        return Response(
+            {'error': 'You do not have permission to perform this action'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    user_id = request.data.get('user_id')
+
+    if not user_id:
+        return Response(
+            {'error': 'user_id is required'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    try:
+        user = User.objects.get(id=user_id)
+    except User.DoesNotExist:
+        return Response(
+            {'error': 'User not found'},
+            status=status.HTTP_404_NOT_FOUND
+        )
+
+    if user.is_verified:
+        return Response(
+            {'error': 'User email is already verified -- use Reactivate instead'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    user.is_active = True
+    user.verification_grace_ends = timezone.now() + timedelta(days=7)
+    user.reactivation_requested_at = None
+    user.reactivation_note = ''
+    user.save(update_fields=['is_active', 'verification_grace_ends', 'reactivation_requested_at', 'reactivation_note'])
+
+    EmailVerificationToken.objects.filter(
+        user=user,
+        is_used=False
+    ).update(is_used=True)
+
+    thread = threading.Thread(target=send_verification_email, args=(user,))
+    thread.daemon = True
+    thread.start()
+
+    return Response({
+        'message': f'{user.email} reactivated and a new verification email was sent.',
+        'user': UserSerializer(user).data,
     })

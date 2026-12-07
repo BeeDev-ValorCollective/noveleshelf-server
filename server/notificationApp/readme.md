@@ -57,6 +57,7 @@ Seeded via `notificationApp_seed.sql` — do not add manually through Django adm
 | `flagged_content` | Flagged Content | Admin | Triggered when a review or comment is flagged |
 | `author_deactivated` | Author Deactivated | Both | Triggered when an author profile is deactivated |
 | `author_reactivated` | Author Reactivated | Both | Triggered when an author profile is reactivated |
+| `account_reactivation_requested` | Account reactivation requested | Admin | Triggered by `auth/request-reactivation/` when a user deactivated for not verifying asks to be reactivated (max once per 24h per account). Created by data migration `0002_account_reactivation_requested_type` |
 
 ---
 

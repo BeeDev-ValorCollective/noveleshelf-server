@@ -18,10 +18,12 @@ class DailyLoginRewardSerializer(serializers.ModelSerializer):
     class Meta:
         model = DailyLoginReward
         fields = [
-            'last_reward_date', 'current_streak_day', 'total_earned', 'updated_at',
+            'last_reward_date', 'current_streak_day', 'total_earned',
+            'pending_black_ink', 'updated_at',
         ]
         read_only_fields = [
-            'last_reward_date', 'current_streak_day', 'total_earned', 'updated_at',
+            'last_reward_date', 'current_streak_day', 'total_earned',
+            'pending_black_ink', 'updated_at',
         ]
 
 

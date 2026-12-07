@@ -1786,6 +1786,7 @@ None
 - Already-unlocked chapters return content directly and mark `is_read`
 - Locked chapters never return content — frontend must call unlock first
 - Hidden books (see [Hidden books](#hidden-books-reader-side)): free and already-unlocked chapters still read; locked chapters return the 403 above instead of 402. Readers without the book on their shelf get 404
+- Unverified email: every chapter (free included) returns 403 `{"verification_required": true, "detail": "Please verify your email to read chapters."}`
 
 ---
 
@@ -1846,6 +1847,7 @@ None
 - Already-unlocked chapters return 200 with a message, no double charge
 - Free chapters return 400 — use the read endpoint directly, no unlock needed
 - Hidden books return 403 `{"unavailable": true, "detail": "This book is no longer available for new unlocks."}` and nothing is charged; readers without the book on their shelf get 404
+- Unverified email returns 403 `{"verification_required": true, "detail": "Please verify your email to unlock chapters."}`
 
 ---
 

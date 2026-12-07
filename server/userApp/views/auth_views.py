@@ -9,6 +9,7 @@ from utils.email_utils import send_verification_email, send_password_reset_email
 from userApp.models import EmailVerificationToken, PasswordResetToken, AuthHandoffToken
 from currencyApp.views.reward_views import (
     process_daily_login_reward, redeem_referral_code, apply_pending_referral_reward,
+    release_pending_login_rewards,
 )
 from statsApp.utils import record_daily_activity
 from statsApp.utils import record_daily_activity
@@ -85,8 +86,13 @@ def login(request):
 
     if not user.is_active:
         if not user.is_verified:
+            # `code` lets Vite + the app show the "Request reactivation"
+            # option instead of matching on the message text.
             return Response(
-                {'error': 'Your account has been deactivated due to unverified email. Please use the resend verification option to reactivate your account.'},
+                {
+                    'error': "Your account was deactivated because your email wasn't verified. Request reactivation and an admin will send you a new verification email.",
+                    'code': 'unverified_deactivated',
+                },
                 status=status.HTTP_401_UNAUTHORIZED
             )
         return Response(
@@ -172,6 +178,10 @@ def verify_email(request):
     # both sides. No-ops safely if there's no pending redemption.
     apply_pending_referral_reward(user)
 
+    # Pay out daily login Black Ink held while the user was unverified.
+    # No-ops safely if nothing is pending.
+    release_pending_login_rewards(user)
+
     verification_token.is_used = True
     verification_token.save()
     
@@ -201,6 +211,66 @@ def resend_verification(request):
         'message': f'Verification email sent to {request.user.email}. Please check your inbox.'
     })
     
+REACTIVATION_RESPONSE_MESSAGE = (
+    'Thanks. If that account needs reactivating, an admin will review your '
+    'request and send you a new verification email.'
+)
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def request_reactivation(request):
+    """
+    Public (the user can't log in). A deactivated, unverified user asks an
+    admin to reactivate them. Records the request on the user and notifies
+    all admins/moderators (bell + email) via send_notification -- at most once
+    per 24 hours per account so it can't be used to spam admins.
+
+    Always returns the same message, so it can't be used to check whether an
+    email has an account.
+    """
+    email = (request.data.get('email') or '').strip()
+    note = (request.data.get('note') or '').strip()[:500]
+
+    if not email:
+        return Response(
+            {'error': 'Email is required'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    user = User.objects.filter(email__iexact=email).first()
+
+    if user and not user.is_active and not user.is_verified:
+        now = timezone.now()
+        recently_requested = (
+            user.reactivation_requested_at
+            and user.reactivation_requested_at > now - timedelta(hours=24)
+        )
+
+        # Always keep the latest note for the admin panel, even when the
+        # 24-hour window means admins aren't notified again.
+        if note:
+            user.reactivation_note = note
+            user.save(update_fields=['reactivation_note'])
+
+        if not recently_requested:
+            user.reactivation_requested_at = now
+            user.save(update_fields=['reactivation_requested_at'])
+
+            thread = threading.Thread(
+                target=send_notification,
+                kwargs={
+                    'notification_code': 'account_reactivation_requested',
+                    'user': user,
+                    'context': {'note': note},
+                },
+            )
+            thread.daemon = True
+            thread.start()
+
+    return Response({'message': REACTIVATION_RESPONSE_MESSAGE})
+
+
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def forgot_password(request):
