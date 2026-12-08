@@ -174,6 +174,34 @@ The Novel eShelf Team''',
         logger.error(f'Failed to send author deactivated email to {user.email}: {e}')
 
 
+def send_account_deleted_email(email_address):
+    """
+    Confirmation after an account is deleted (anonymized). Takes the address
+    as a string because anonymize_user() replaces User.email -- callers must
+    capture it before deleting.
+    """
+    try:
+        email = EmailMessage(
+            subject='Novel eShelf — Your account has been deleted',
+            body=f'''Hi there,
+
+Your Novel eShelf account has been deleted, as you requested.
+
+Your personal information has been removed. We keep records of payments and transactions in a form that no longer identifies you where we need them for legal, tax or accounting purposes.
+
+If you didn't request this, please contact us right away by replying to this email.
+
+The Novel eShelf Team''',
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[email_address],
+            bcc=_get_bcc(),
+        )
+        email.send(fail_silently=False)
+        logger.info(f'Account deleted email sent to {email_address}')
+    except Exception as e:
+        logger.error(f'Failed to send account deleted email to {email_address}: {e}')
+
+
 def send_author_reactivated_email(user):
     try:
         email = EmailMessage(

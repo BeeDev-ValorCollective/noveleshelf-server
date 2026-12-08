@@ -144,7 +144,7 @@ class AuthorRequestUserSerializer(serializers.ModelSerializer):
 class AuthorRequestSerializer(serializers.ModelSerializer):
     class Meta:
         model = AuthorRequest
-        fields = ['id', 'request_type', 'status', 'bio', 'genre_interest', 'writing_sample_link', 'reader_notes', 'created_at', 'updated_at']
+        fields = ['id', 'request_type', 'author_type', 'status', 'bio', 'genre_interest', 'writing_sample_link', 'reader_notes', 'created_at', 'updated_at']
 
 
 class AuthorRequestAdminSerializer(serializers.ModelSerializer):
@@ -152,7 +152,7 @@ class AuthorRequestAdminSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AuthorRequest
-        fields = ['id', 'user', 'request_type', 'status', 'bio', 'genre_interest', 'writing_sample_link', 'admin_notes', 'reader_notes', 'contact_attempted', 'created_at', 'updated_at']
+        fields = ['id', 'user', 'request_type', 'author_type', 'status', 'bio', 'genre_interest', 'writing_sample_link', 'admin_notes', 'reader_notes', 'contact_attempted', 'created_at', 'updated_at']
 
 
 class AuthorProfileDashboardSerializer(serializers.ModelSerializer):

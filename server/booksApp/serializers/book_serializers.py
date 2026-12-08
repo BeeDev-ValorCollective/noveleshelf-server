@@ -161,7 +161,7 @@ class BookAdminSerializer(serializers.ModelSerializer):
         model = Book
         fields = [
             'id', 'title', 'description', 'cover_image', 'content_rating',
-            'book_tier', 'status', 'is_visible', 'is_featured', 'is_new',
+            'book_tier', 'status', 'is_visible', 'hidden_reason', 'is_featured', 'is_new',
             'is_complete', 'free_chapters', 'has_pending_changes', 'submitted_at',
             'admin_notes', 'reader_notes', 'author', 'genres', 'relationship_tags',
             'keywords', 'pages', 'chapters', 'chapter_count',

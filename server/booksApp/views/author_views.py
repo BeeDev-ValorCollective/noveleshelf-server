@@ -24,10 +24,19 @@ def get_active_author_profile(user, author_type):
     If user only has one profile type, author_type is optional.
     Returns (None, None) if profile not found.
     """
-    has_paid = hasattr(user, 'author_profile')
-    has_free = hasattr(user, 'free_author_profile')
+    # Inactive profiles (author left the platform) don't count -- see
+    # userApp/author_access.py.
+    has_paid = hasattr(user, 'author_profile') and user.author_profile.is_active
+    has_free = hasattr(user, 'free_author_profile') and user.free_author_profile.is_active
 
     if not has_paid and not has_free:
+        return None, None
+
+    # Asked for a specific profile that's missing or inactive -- don't fall
+    # back to the other one (e.g. left as paid author, still a free author).
+    if author_type == 'paid' and not has_paid:
+        return None, None
+    if author_type == 'free' and not has_free:
         return None, None
 
     # if user only has one profile type, use it regardless of author_type

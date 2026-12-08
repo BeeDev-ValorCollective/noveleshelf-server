@@ -7,9 +7,11 @@ from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, Bl
 from django.contrib.auth import get_user_model
 from ..serializers import UserProfileSerializer, AdminProfileSerializer, AuthorProfileSerializer, ModeratorProfileSerializer, FreeAuthorProfileSerializer, AuthorRequestSerializer, FreeAuthorProfileDashboardSerializer, AuthorProfileDashboardSerializer, ReadingPreferencesSerializer
 from ..models import UserProfile, AdminProfile, AuthorProfile, ModeratorProfile, FreeAuthorProfile, AuthorRequest, UserFollowAuthor
-from utils.email_utils import send_verification_email, send_notification
+from utils.email_utils import send_verification_email, send_notification, send_account_deleted_email
 from django.utils import timezone
 from datetime import timedelta
+from ..account_deletion import anonymize_user, is_super_admin, has_author_profile
+from ..author_access import active_author_profile, active_free_author_profile
 import threading
 import re
 
@@ -141,7 +143,7 @@ def update_admin_profile(request):
 @permission_classes([IsAuthenticated])
 @parser_classes([MultiPartParser, FormParser])
 def update_author_profile(request):
-    if not hasattr(request.user, 'author_profile'):
+    if not active_author_profile(request.user):
         return Response(
             {'error': 'Author profile not found'},
             status=status.HTTP_403_FORBIDDEN
@@ -245,13 +247,13 @@ def update_default_role(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    if role == 'free_author' and not hasattr(request.user, 'free_author_profile'):
+    if role == 'free_author' and not active_free_author_profile(request.user):
         return Response(
             {'error': 'You do not have a free author profile'},
             status=status.HTTP_403_FORBIDDEN
         )
 
-    if role == 'author' and not hasattr(request.user, 'author_profile'):
+    if role == 'author' and not active_author_profile(request.user):
         return Response(
             {'error': 'You do not have an author profile'},
             status=status.HTTP_403_FORBIDDEN
@@ -428,7 +430,7 @@ def upgrade_to_free_author(request):
 @permission_classes([IsAuthenticated])
 @parser_classes([MultiPartParser, FormParser])
 def update_free_author_profile(request):
-    if not hasattr(request.user, 'free_author_profile'):
+    if not active_free_author_profile(request.user):
         return Response(
             {'error': 'Free author profile not found'},
             status=status.HTTP_403_FORBIDDEN
@@ -579,7 +581,7 @@ def get_my_author_requests(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def author_dashboard(request):
-    if not hasattr(request.user, 'author_profile'):
+    if not active_author_profile(request.user):
         return Response(
             {'error': 'Author profile not found'},
             status=status.HTTP_403_FORBIDDEN
@@ -593,7 +595,7 @@ def author_dashboard(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def free_author_dashboard(request):
-    if not hasattr(request.user, 'free_author_profile'):
+    if not active_free_author_profile(request.user):
         return Response(
             {'error': 'Free author profile not found'},
             status=status.HTTP_403_FORBIDDEN
@@ -602,3 +604,150 @@ def free_author_dashboard(request):
     return Response({
         'free_author_profile': FreeAuthorProfileDashboardSerializer(request.user.free_author_profile).data
     })
+
+# ─── Account deletion ────────────────────────────────────────────────────────
+# See userApp/account_deletion.py for what deletion does and why it
+# anonymizes instead of deleting the row.
+
+AUTHOR_DELETION_REASON = (
+    "Author accounts can't be deleted instantly. We first need to wrap up "
+    "your author business with us (your books, readers who've purchased your "
+    "chapters, and any earnings owed to you). Submit a request and our team "
+    "will contact you to finish it."
+)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def delete_account(request):
+    """
+    Instant, password-confirmed deletion for readers, admins and moderators.
+    Authors must use author-exit-request/ instead; super admins can't delete.
+    """
+    password = request.data.get('password') or ''
+    user = request.user
+
+    if not password or not user.check_password(password):
+        return Response(
+            {'error': 'Incorrect password.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    if is_super_admin(user):
+        return Response(
+            {'error': "Super admin accounts can't be deleted. Another super admin must be assigned first."},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    if has_author_profile(user):
+        return Response(
+            {'error': AUTHOR_DELETION_REASON, 'author_request_required': True},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    # Email the real address first -- anonymizing replaces it.
+    original_email = user.email
+    anonymize_user(user)
+
+    thread = threading.Thread(target=send_account_deleted_email, args=(original_email,))
+    thread.daemon = True
+    thread.start()
+
+    return Response({'message': 'Your account has been deleted.'})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def author_exit_request(request):
+    """
+    Password-confirmed requests for authors (paid or free):
+      request_type 'leave_platform' -- stop being an author, keep the reader
+                                       account (admin deactivates the author
+                                       profile; readers keep what they bought)
+      request_type 'delete_account' -- delete the whole account once the
+                                       author business is wrapped up (admin
+                                       runs admin/users/delete-account/)
+    Creates an AuthorRequest (shows in the admin Author Requests list) and
+    notifies admins. `note` (optional) is stored in AuthorRequest.bio.
+    """
+    password = request.data.get('password') or ''
+    request_type = request.data.get('request_type')
+    note = (request.data.get('note') or '').strip()[:1000]
+    user = request.user
+
+    if not password or not user.check_password(password):
+        return Response(
+            {'error': 'Incorrect password.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    if request_type not in ('leave_platform', 'delete_account'):
+        return Response(
+            {'error': 'request_type must be leave_platform or delete_account'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    if not has_author_profile(user):
+        return Response(
+            {'error': 'Only authors can submit this request.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    # Which author profile a leave request is about. Only asked when the
+    # user has both a paid and a free profile; otherwise it's implied.
+    # Delete requests cover the whole account, so no author_type.
+    author_type = None
+    if request_type == 'leave_platform':
+        has_paid = hasattr(user, 'author_profile')
+        has_free = hasattr(user, 'free_author_profile')
+        if has_paid and has_free:
+            author_type = request.data.get('author_type')
+            if author_type not in ('paid', 'free', 'both'):
+                return Response(
+                    {'error': 'Please choose which author profile you are leaving: paid, free or both.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        else:
+            author_type = 'paid' if has_paid else 'free'
+
+    if AuthorRequest.objects.filter(
+        user=user,
+        request_type=request_type,
+        status__in=['pending', 'in_progress'],
+    ).exists():
+        return Response(
+            {'error': 'You already have this request open. We will be in touch.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    author_request = AuthorRequest.objects.create(
+        user=user,
+        request_type=request_type,
+        author_type=author_type,
+        bio=note or None,
+    )
+
+    thread = threading.Thread(
+        target=send_notification,
+        kwargs={'notification_code': 'new_author_request', 'user': user, 'context': {'request_type': request_type}}
+    )
+    thread.daemon = True
+    thread.start()
+
+    if request_type == 'delete_account':
+        message = (
+            'Your request to delete your account has been sent. We first need '
+            'to wrap up your author business with us (your books, readers who\'ve '
+            'purchased your chapters, and any earnings owed to you), so our team '
+            'will contact you to finish it.'
+        )
+    else:
+        message = (
+            'Your request to stop being an author has been sent. You will keep '
+            'your reader account, and our team will contact you to finish it.'
+        )
+
+    return Response({
+        'message': message,
+        'request': AuthorRequestSerializer(author_request).data
+    }, status=status.HTTP_201_CREATED)

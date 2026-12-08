@@ -207,6 +207,8 @@ class AuthorRequest(models.Model):
         ('contract_addendum', 'Contract Addendum'),
         ('leave_platform', 'Leave Platform'),
         ('rejoin_platform', 'Rejoin Platform'),
+        # Author asked to delete their whole account (business wrapped up first).
+        ('delete_account', 'Delete Account'),
     ]
 
     STATUS_CHOICES = [
@@ -219,6 +221,15 @@ class AuthorRequest(models.Model):
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='author_requests')
     request_type = models.CharField(max_length=20, choices=REQUEST_TYPES)
+    # leave_platform / rejoin_platform: which author profile the request is
+    # about. Null on older requests and other types (treated as every author
+    # profile the user has).
+    author_type = models.CharField(
+        max_length=10,
+        choices=[('paid', 'Paid author'), ('free', 'Free author'), ('both', 'Both')],
+        null=True,
+        blank=True,
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     bio = models.TextField(null=True, blank=True)
     genre_interest = models.CharField(max_length=100, null=True, blank=True)

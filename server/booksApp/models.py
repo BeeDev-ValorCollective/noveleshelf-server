@@ -89,6 +89,23 @@ class Book(models.Model):
     book_tier = models.IntegerField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
     is_visible = models.BooleanField(default=True)
+    # Why the book is hidden (only meaningful when is_visible=False):
+    #   'admin'       -- hidden by an admin (test books, problems). Readers who
+    #                    have it keep free + unlocked chapters; no new unlocks.
+    #   'author_left' -- hidden because its author left the platform; shown
+    #                    again automatically if they rejoin. Unlock rules for
+    #                    this case are pending a client decision -- for now it
+    #                    behaves like 'admin'.
+    # Blank on an older hidden book means 'admin'.
+    hidden_reason = models.CharField(
+        max_length=20,
+        choices=[
+            ('admin', 'Hidden by admin'),
+            ('author_left', 'Author left the platform'),
+        ],
+        blank=True,
+        default='',
+    )
     is_featured = models.BooleanField(default=False)
     is_new = models.BooleanField(default=True)
     is_complete = models.BooleanField(default=False)

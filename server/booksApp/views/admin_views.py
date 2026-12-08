@@ -6,6 +6,14 @@ from rest_framework.response import Response
 from booksApp.models import Genre, ContentRating, RelationshipTag, Keyword, Book
 from booksApp.serializers import GenreSerializer, ContentRatingSerializer, RelationshipTagSerializer, KeywordSerializer, BookAdminSerializer
 from utils.admin_list import admin_order, admin_paginate
+from django.db.models import Q
+
+
+def _parse_bool(value):
+    """JSON sends real booleans; form data / query strings send 'true'/'false'."""
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ('true', '1', 'yes', 'on')
 
 
 # ─── Genre ────────────────────────────────────────────────────────────────────
@@ -462,6 +470,21 @@ def list_books(request):
     elif author_type == 'free':
         books = books.filter(free_author_profile__isnull=False)
 
+    # Book Management page: visibility filter + search by title / author.
+    is_visible = request.query_params.get('is_visible')
+    if is_visible is not None:
+        books = books.filter(is_visible=is_visible.lower() == 'true')
+
+    search = request.query_params.get('search', '').strip()
+    if search:
+        books = books.filter(
+            Q(title__icontains=search)
+            | Q(author_profile__pen_name__icontains=search)
+            | Q(author_profile__author_username__icontains=search)
+            | Q(free_author_profile__pen_name__icontains=search)
+            | Q(free_author_profile__author_username__icontains=search)
+        )
+
     books = admin_order(request, books, {
         'newest': '-created_at',
         'oldest': 'created_at',
@@ -513,10 +536,13 @@ def admin_update_book(request):
             )
 
     if is_visible is not None:
-        book.is_visible = is_visible
+        book.is_visible = _parse_bool(is_visible)
+        # Record why it's hidden, so rejoining authors only get back books
+        # hidden because they left (see Book.hidden_reason).
+        book.hidden_reason = '' if book.is_visible else 'admin'
 
     if is_featured is not None:
-        book.is_featured = is_featured
+        book.is_featured = _parse_bool(is_featured)
 
     if admin_notes is not None:
         book.admin_notes = admin_notes

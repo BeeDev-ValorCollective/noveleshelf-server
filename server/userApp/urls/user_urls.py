@@ -18,4 +18,6 @@ urlpatterns = [
     path('author-dashboard/', user_views.author_dashboard),
     path('free-author-dashboard/', user_views.free_author_dashboard),
     path('reading-preferences/', user_views.reading_preferences),
+    path('delete-account/', user_views.delete_account),
+    path('author-exit-request/', user_views.author_exit_request),
 ]
