@@ -72,7 +72,8 @@ The Novel eShelf Team''',
         logger.error(f'Failed to send password reset email to {user.email}: {e}')
 
 
-def send_author_approved_email(user, request_type):
+def send_author_approved_email(user, request_type, author_type=None):
+    # author_type ('paid', 'free', 'both' or None) -- used by the rejoin email.
     if request_type == 'new_author':
         subject = 'Welcome to Novel eShelf — You are now a paid author!'
         message = f'''Congratulations!
@@ -109,15 +110,22 @@ Thank you for being part of Novel eShelf.
 The Novel eShelf Team'''
 
     elif request_type == 'rejoin_platform':
+        rejoin_as = {
+            'paid': 'a paid author',
+            'free': 'a free author',
+            'both': 'a paid and free author',
+        }.get(author_type, 'an author')
         subject = 'Welcome back to Novel eShelf!'
         message = f'''Welcome back!
 
-Your request to rejoin Novel eShelf as a paid author has been approved.
+Your request to rejoin Novel eShelf as {rejoin_as} has been approved.
+
+Your author profile is active again, and the books that were hidden when you left are visible to readers again.
 
 You can now log in and access your author dashboard at:
 {settings.FRONTEND_URL}/login
 
-Please contact admin to discuss your contract and which books will be made available again.
+If you have any questions please contact us through the admin dashboard.
 
 The Novel eShelf Team'''
 

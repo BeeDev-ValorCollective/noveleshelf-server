@@ -30,6 +30,14 @@ def _author_profiles_for(user, author_type):
     return profiles
 
 
+def _books_for_profile(profile):
+    """Books owned by a paid (AuthorProfile) or free (FreeAuthorProfile) profile."""
+    from booksApp.models import Book
+    if isinstance(profile, AuthorProfile):
+        return Book.objects.filter(author_profile=profile)
+    return Book.objects.filter(free_author_profile=profile)
+
+
 
 
 @api_view(['POST'])
@@ -571,6 +579,16 @@ def approve_author_request(request):
         # happens to unlocks/earnings) is pending a client decision, so books
         # are left as they are for now. When hidden for this reason they get
         # Book.hidden_reason='author_left' so rejoining can show them again.
+        # Client decision (Dec 8): leaving always hides the books, paid or
+        # free. Readers who own a book keep the chapters they've unlocked; no
+        # new unlocks (same as admin-hidden, booksApp reader_views). Only
+        # visible books are marked author_left -- books an admin already hid
+        # keep hidden_reason='admin' so a rejoin doesn't bring them back.
+        for profile in profiles:
+            _books_for_profile(profile).filter(is_visible=True).update(
+                is_visible=False,
+                hidden_reason='author_left',
+            )
 
     elif author_request.request_type == 'rejoin_platform':
         profiles = _author_profiles_for(user, author_request.author_type)
@@ -581,17 +599,10 @@ def approve_author_request(request):
 
         # Show again only the books hidden because they left -- books an
         # admin hid for other reasons stay hidden.
-        from booksApp.models import Book
         for profile in profiles:
-            owner_filter = (
-                {'author_profile': profile}
-                if isinstance(profile, AuthorProfile)
-                else {'free_author_profile': profile}
-            )
-            Book.objects.filter(
+            _books_for_profile(profile).filter(
                 is_visible=False,
                 hidden_reason='author_left',
-                **owner_filter,
             ).update(is_visible=True, hidden_reason='')
 
     elif author_request.request_type == 'delete_account':
@@ -622,7 +633,10 @@ def approve_author_request(request):
     author_request.save()
 
     # send approval email
-    thread = threading.Thread(target=send_author_approved_email, args=(user, author_request.request_type))
+    thread = threading.Thread(
+        target=send_author_approved_email,
+        args=(user, author_request.request_type, author_request.author_type),
+    )
     thread.daemon = True
     thread.start()
 

@@ -103,6 +103,23 @@ def anonymize_user(user):
                 author_profile.is_publicly_visible = False
                 author_profile.save()
 
+        # Hide their books from new readers, same as an author leaving
+        # (client decision, Dec 8). Readers who own a book keep their free +
+        # unlocked chapters; no new unlocks (booksApp reader_views). Books an
+        # admin already hid keep hidden_reason='admin'.
+        from booksApp.models import Book
+        from django.db.models import Q
+        owner_q = Q()
+        if hasattr(user, 'author_profile'):
+            owner_q |= Q(author_profile=user.author_profile)
+        if hasattr(user, 'free_author_profile'):
+            owner_q |= Q(free_author_profile=user.free_author_profile)
+        if owner_q:
+            Book.objects.filter(owner_q, is_visible=True).update(
+                is_visible=False,
+                hidden_reason='author_left',
+            )
+
         # ─── Activity + per-user data ───
         UserBook.objects.filter(user=user).delete()
         UserReadingProgress.objects.filter(user=user).delete()

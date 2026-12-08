@@ -96,6 +96,9 @@ class Book(models.Model):
     #                    again automatically if they rejoin. Unlock rules for
     #                    this case are pending a client decision -- for now it
     #                    behaves like 'admin'.
+    #                    Decided (Dec 8): it stays like 'admin' -- owners keep
+    #                    what they unlocked, no new unlocks. Leaving always
+    #                    hides the author's books, paid or free.
     # Blank on an older hidden book means 'admin'.
     hidden_reason = models.CharField(
         max_length=20,

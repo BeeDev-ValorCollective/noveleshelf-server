@@ -38,6 +38,8 @@ Handles all authentication, user profiles, and admin user management.
 | PATCH | /api/user/free-author-profile/update/ | [Update free author profile](#update-free-author-profile) | Yes |
 | POST | /api/user/author-request/submit/ | [Submit author request](#submit-author-request) | Yes |
 | GET | /api/user/author-request/my-requests/ | [Get my author requests](#get-my-author-requests) | Yes |
+| POST | /api/user/delete-account/ | [Delete my account](#delete-my-account) | Yes |
+| POST | /api/user/author-exit-request/ | [Author leave / delete request](#author-exit-request) | Yes |
 | GET | /api/user/author-dashboard/ | [Author dashboard](#author-dashboard) | Yes |
 | GET | /api/user/free-author-dashboard/ | [Free author dashboard](#free-author-dashboard) | Yes |
 | | | | |
@@ -56,6 +58,7 @@ Handles all authentication, user profiles, and admin user management.
 | PATCH | /api/admin/users/free-author/update/ | [Admin update free author](#admin-update-free-author) | Yes |
 | POST | /api/admin/users/resend-verification/ | [Admin resend verification email](#admin-resend-verification) | Yes |
 | POST | /api/admin/users/reactivate-and-verify/ | [Reactivate and send verification email](#reactivate-and-verify) | Yes |
+| POST | /api/admin/users/delete-account/ | [Admin delete account](#admin-delete-account) | Yes |
 
 ### Follow endpoints (`/api/follow/`)
 
@@ -922,12 +925,16 @@ Content-Type     application/json
 400: {"error": "Invalid request type. Must be one of: new_author, new_genre, tier_review, contract_addendum, leave_platform, rejoin_platform"}
 400: {"error": "You already have a paid author profile. Use author_change request types instead."}
 400: {"error": "You must be a paid author to submit this type of request"}
+400: {"error": "You don't have an author profile to rejoin."}
+400: {"error": "Please choose which author profile you want back: paid, free or both."}
 400: {"error": "You already have an active request. Please wait for it to be resolved before submitting a new one."}
 ```
 #### Notes:
 - Email must be verified before submitting
 - `new_author` request type is for readers and free authors only
+- `rejoin_platform` is for paid or free authors who left (profile `is_active=False`). Optional `author_type` (`paid`, `free`, `both`) is required only when both profiles are switched off; otherwise it's set automatically. Stored on the request. Needs admin approval for paid and free authors. Vite shows a "Rejoin as an Author" card on the dashboard for these users (`RejoinAuthorRequest.jsx`)
 - All other request types are for paid authors only
+- Leaving and deleting go through [author exit request](#author-exit-request), not this endpoint
 - Only one active request allowed at a time — pending or in_progress
 - `bio`, `genre_interest` and `writing_sample_link` are all optional
 - `writing_sample_link` should be a URL to external writing samples
@@ -969,6 +976,74 @@ None
 - `admin_notes` and `contact_attempted` are not returned — admin only
 - Status values: pending, in_progress, approved, not_at_this_time, cleared
 - `not_at_this_time` and `cleared` statuses mean the request is closed and a new one can be submitted
+
+---
+
+### Delete my account
+#### Headers:
+```
+Authorization    Bearer <access_token>
+Content-Type     application/json
+```
+#### Body:
+```json
+{"password": "password123"}
+```
+#### Success response 200:
+```json
+{"message": "Your account has been deleted."}
+```
+#### Error responses:
+```json
+400: {"error": "Incorrect password."}
+403: {"error": "Super admin accounts can't be deleted. Another super admin must be assigned first."}
+400: {"error": "<why author accounts can't be deleted instantly>", "author_request_required": true}
+```
+#### Notes:
+- Required by Apple (5.1.1(v)). Available in Expo Settings and Vite Update Profile (`DeleteAccountSection`)
+- Readers, admins and moderators: instant. Super admins: refused. Authors (paid or free): refused with `author_request_required` -- they use [author exit request](#author-exit-request)
+- Deletion anonymizes rather than deleting the row (`account_deletion.anonymize_user`), because `Transaction` and `QuillPurchase` cascade from `User` and are needed for payouts/accounting:
+  - Email/username become `deleted-<id>@deleted.invalid` / `deleted-<id>`; names, DOB, bio, avatar cleared; admin/mod usernames set to the placeholder
+  - Author profiles: real names cleared, `is_active`/`is_publicly_visible` False, pen name kept; their visible books are hidden with `hidden_reason='author_left'` (owners keep unlocked chapters)
+  - Deleted: shelf (`UserBook`), reading progress, follows, `DailyActivity`, `DailyLoginReward`, push tokens, notifications, verification/reset/handoff tokens
+  - Wallet zeroed; account inactive, not staff/superuser, unusable password, all outstanding tokens blacklisted
+  - Kept: transactions, purchases, reviews and comments (no longer show their name)
+- Sends a confirmation email to the original address before anonymizing
+
+---
+
+### Author exit request
+#### Headers:
+```
+Authorization    Bearer <access_token>
+Content-Type     application/json
+```
+#### Body:
+```json
+{
+    "password": "password123",
+    "request_type": "leave_platform",
+    "author_type": "paid",
+    "note": "optional, max 1000 chars"
+}
+```
+#### Success response 201:
+```json
+{"message": "Your request to stop being an author has been sent. ...", "request": {...}}
+```
+#### Error responses:
+```json
+400: {"error": "Incorrect password."}
+400: {"error": "request_type must be leave_platform or delete_account"}
+400: {"error": "Only authors can submit this request."}
+400: {"error": "Please choose which author profile you are leaving: paid, free or both."}
+400: {"error": "You already have this request open. We will be in touch."}
+```
+#### Notes:
+- Password-confirmed. Paid and free authors follow the same rules
+- `leave_platform`: stop being an author, keep the reader account. `author_type` is required only when the user has both profiles
+- `delete_account`: delete the whole account once the author business is wrapped up. No `author_type`
+- Creates an `AuthorRequest` (note stored in `bio`) and sends `new_author_request` to admins. Nothing changes until an admin [approves](#approve-author-request) it
 
 ---
 
@@ -1632,10 +1707,13 @@ Authorization     Bearer <access_token>
 - Admin access required
 - `first_name` and `last_name` required only for `new_author` request type
 - Automatically creates `AuthorProfile` for `new_author` requests
-- `leave_platform` approval sets `author_profile.is_active` and `is_publicly_visible` to False
-- `rejoin_platform` approval sets `author_profile.is_active` back to True
+- `leave_platform` / `rejoin_platform` apply to the profiles in the request's `author_type` (`paid`, `free`, `both`; null on older requests = every author profile)
+- `leave_platform` approval sets the profiles' `is_active` and `is_publicly_visible` to False, resets `default_login_role` to reader if it pointed at a left role, and hides their visible books with `hidden_reason='author_left'`. Books already hidden by an admin keep `hidden_reason='admin'`. Readers who own the books keep free and unlocked chapters; no new unlocks
+- `rejoin_platform` approval switches the profiles back on and shows only their `author_left` books again
+- `delete_account` approval emails the user, then anonymizes the account (see [delete my account](#delete-my-account)), including hiding their books. Super admins are refused
+- Switched-off author profiles lose author access (`userApp/author_access.py`) and their roles are hidden in Vite/Expo role switchers
 - Approval email sent to user automatically on approval
-- Email subject and message vary based on request type
+- Email subject and message vary based on request type; the rejoin email names the profile type (paid, free or both)
 - For other request types (new_genre, tier_review etc.) admin handles changes manually after approval
 
 ---
@@ -1820,12 +1898,37 @@ Authorization     Bearer <access_token>
 
 ---
 
+### Admin delete account
+`POST /api/admin/users/delete-account/` — admin only. Delete button in Vite User Management.
+#### Body:
+```json
+{"user_id": 5}
+```
+#### Success response 200:
+```json
+{"message": "user@example.com has been deleted (anonymized)."}
+```
+#### Error responses:
+```json
+400: {"error": "user_id is required"}
+400: {"error": "Use Delete account in your own settings instead."}
+403: {"error": "Super admin accounts can't be deleted."}
+403: {"error": "You do not have permission to perform this action"}
+404: {"error": "User not found"}
+```
+#### Notes:
+- Emails the user, then anonymizes the same way as [delete my account](#delete-my-account), including hiding an author's books
+- Can't be used on yourself or a super admin
+
+---
+
 ## Parking Lot
 
 > Things known to be missing or not yet decided — not blockers for current testing, but worth tracking.
 
 - **Book count on public authors / dashboards** — several endpoints have a TODO to include book stats once `booksApp` querying is wired in here; not yet done.
-- **Book visibility cascade on author deactivate/reactivate** — deactivating or reactivating an author profile does not yet automatically hide/show their books in `booksApp`. Currently manual.
+- **Book visibility cascade on admin deactivate/reactivate author** — the direct `deactivate-author` / `reactivate-author` endpoints don't hide/show books. Leave/rejoin requests and account deletion do.
+- **Author who passes away** — client handles case by case (estate addendum); admin hides/shows books from the Books page.
 - **Email change security enhancement** — old-address notification with a revert option on email change is planned but not built.
 - **Reactivate user mandatory password reset** — planned but not built; reactivating currently restores access immediately with the existing password.
 - **Avatar uploads accept non-file values** — all five profile update views read `avatar_url` from `request.data` and save any non-empty value, so a string (e.g. `"[object Object]"` from a bad web FormData) is stored as the avatar path. Reading from `request.FILES` would ignore non-files.

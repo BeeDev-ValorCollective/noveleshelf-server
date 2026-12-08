@@ -1333,6 +1333,8 @@ None
 status                 filter by status: draft, pending_approval, approved, changes_requested, rejected
 author_type            filter by author type: paid, free
 has_pending_changes    filter by pending changes flag: true, false
+is_visible             filter by visibility: true, false
+search                 title, or pen name / author username (paid or free)
 order                  newest (default), oldest, az, za — created_at for newest/oldest, title for az/za
 page_size              10, 25, 50, or 100 — anything else falls back to 20
 page                   page number, defaults to 1
@@ -1342,6 +1344,7 @@ page                   page number, defaults to 1
 - Returns all books across all authors, newest first by default
 - Sorting and pagination come from the shared `utils/admin_list.py` helpers (same as the admin user and author request lists)
 - Use `status=pending_approval` to see the approval queue
+- Used by the Vite admin **Books** page (`/admin/books`; the old `/admin/book-approvals` redirects there). Results include `hidden_reason`
 
 ---
 
@@ -1379,6 +1382,8 @@ Content-Type     application/json
 #### Notes:
 - Admin access required
 - Use `is_visible: false` to hide a book from new readers without deleting it — existing unlocked chapters remain accessible
+- `is_visible` and `is_featured` accept booleans or `"true"`/`"false"` strings (`_parse_bool`)
+- Changing `is_visible` here sets `hidden_reason` to `admin` when hiding and clears it when showing
 - `is_featured` requires offline payment arrangement with author before setting
 - `admin_notes` are internal only — not visible to the author
 - `reader_notes` are visible to the author
@@ -1791,7 +1796,12 @@ None
 ---
 
 ### Hidden books (reader side)
-Admins hide a book by setting `is_visible=False` (`books/admin/books/update/`). `reader_can_access_book()` in `views/reader_views.py` applies the same rules to every user — the reader side always treats the requester as a reader:
+A book is hidden (`is_visible=False`) for one of two reasons, stored in `Book.hidden_reason`:
+
+- `admin` -- an admin hid it from the Books page (`books/admin/books/update/`). Blank on an older hidden book means `admin`
+- `author_left` -- set when an author's leave request is approved or their account is deleted (userApp). Only visible books are marked, so admin-hidden books keep `admin`. Approving a rejoin request shows `author_left` books again; admin-hidden books stay hidden
+
+Both reasons follow the same reader rules. `reader_can_access_book()` in `views/reader_views.py` applies the same rules to every user — the reader side always treats the requester as a reader:
 
 - **Approved + visible:** everyone
 - **Approved + hidden:** only readers who already have it on their shelf (`UserBook`). Everyone else gets 404, so a hidden book's existence isn't revealed

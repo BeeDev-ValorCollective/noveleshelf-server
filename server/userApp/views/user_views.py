@@ -519,11 +519,38 @@ def submit_author_request(request):
             status=status.HTTP_400_BAD_REQUEST
         )
 
-    if request_type != 'new_author' and not hasattr(request.user, 'author_profile'):
+    # rejoin_platform is open to paid and free authors who left (checked below).
+    if request_type not in ('new_author', 'rejoin_platform') and not hasattr(request.user, 'author_profile'):
         return Response(
             {'error': 'You must be a paid author to submit this type of request'},
             status=status.HTTP_400_BAD_REQUEST
         )
+
+    # Rejoin: switch back on an author profile they left (paid, free or both).
+    # Needs admin approval for both kinds -- approving reactivates the profile
+    # and shows the books hidden when they left (admin_views.approve_author_request).
+    author_type = None
+    if request_type == 'rejoin_platform':
+        paid_profile = getattr(request.user, 'author_profile', None)
+        free_profile = getattr(request.user, 'free_author_profile', None)
+        left_paid = bool(paid_profile and not paid_profile.is_active)
+        left_free = bool(free_profile and not free_profile.is_active)
+
+        if not (left_paid or left_free):
+            return Response(
+                {'error': "You don't have an author profile to rejoin."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if left_paid and left_free:
+            author_type = request.data.get('author_type')
+            if author_type not in ('paid', 'free', 'both'):
+                return Response(
+                    {'error': 'Please choose which author profile you want back: paid, free or both.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        else:
+            author_type = 'paid' if left_paid else 'free'
 
     active_statuses = ['pending', 'in_progress']
     existing_request = AuthorRequest.objects.filter(
@@ -549,6 +576,7 @@ def submit_author_request(request):
     author_request = AuthorRequest.objects.create(
         user=request.user,
         request_type=request_type,
+        author_type=author_type,
         bio=bio,
         genre_interest=genre_interest,
         writing_sample_link=writing_sample_link
