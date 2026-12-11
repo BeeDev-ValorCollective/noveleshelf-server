@@ -13,7 +13,7 @@ from booksApp.serializers.reader_serializers import (
 from booksApp.views.public_views import format_book_summary
 from userApp.models import UserWallet
 from currencyApp.models import Transaction
-from statsApp.utils import record_daily_activity
+from statsApp.utils import record_daily_activity, log_event
 from utils.verification import verification_required_response
 
 
@@ -514,6 +514,29 @@ def chapter_unlock(request, chapter_id):
             'black_ink_balance': wallet.black_ink_balance,
         }
     }, status=status.HTTP_200_OK)
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def chapter_screenshot(request, chapter_id):
+    """
+    The app reports a screenshot taken while a chapter was open. Android
+    blocks screenshots in the reader (expo-screen-capture), so in practice
+    this comes from iOS, which can only detect them. Logged as a statsApp
+    Event (event_type 'chapter_screenshot') -- admins review repeat
+    offenders in Django admin (Stats → Events, filter by event type).
+    Never blocks the reader; always 204 for a real chapter.
+    """
+    chapter = get_object_or_404(Chapter.objects.select_related('book'), id=chapter_id)
+    log_event(
+        request.user,
+        'chapter_screenshot',
+        platform=request.headers.get('X-Client-Platform', 'unknown'),
+        chapter_id=chapter.id,
+        book_id=chapter.book_id,
+        book_title=chapter.book.title,
+    )
+    return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
