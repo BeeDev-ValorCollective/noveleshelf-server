@@ -54,7 +54,7 @@ Seeded via `notificationApp_seed.sql` — do not add manually through Django adm
 | `author_request_status_change` | Author Request Status Change | User | Triggered when an author request status is updated |
 | `book_submitted_for_approval` | Book Submitted for Approval | Admin | Triggered when a paid author submits a book for approval |
 | `book_status_change` | Book Status Change | User | Triggered when a book status changes |
-| `flagged_content` | Flagged Content | Admin | Triggered when a review or comment is flagged |
+| `flagged_content` | Flagged Content | Admin | Triggered when a reader reports a book (`books/reader/books/<id>/report/`); email/bell include book, reason, note and reporter. Later also reviews/comments. Ensured by data migration `0003_flagged_content_type` (also in the seed SQL) |
 | `author_deactivated` | Author Deactivated | Both | Triggered when an author profile is deactivated |
 | `author_reactivated` | Author Reactivated | Both | Triggered when an author profile is reactivated |
 | `account_reactivation_requested` | Account reactivation requested | Admin | Triggered by `auth/request-reactivation/` when a user deactivated for not verifying asks to be reactivated (max once per 24h per account). Created by data migration `0002_account_reactivation_requested_type` |

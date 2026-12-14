@@ -3,7 +3,7 @@ from .models import (
     Genre, ContentRating, RelationshipTag, Keyword,
     Book, BookPage, BookGenre, BookRelationshipTag, BookKeyword,
     Chapter, BookReview, ChapterComment,
-    UserBook, UserReadingProgress
+    UserBook, UserReadingProgress, BookReport
 )
 
 
@@ -103,3 +103,12 @@ admin.site.register(BookReview, BookReviewAdmin)
 admin.site.register(ChapterComment, ChapterCommentAdmin)
 admin.site.register(UserBook, UserBookAdmin)
 admin.site.register(UserReadingProgress)
+
+# Report this book (Expo) -- admins review and set status here.
+@admin.register(BookReport)
+class BookReportAdmin(admin.ModelAdmin):
+    list_display = ['book', 'reason', 'status', 'reporter', 'created_at']
+    list_filter = ['status', 'reason', 'created_at']
+    search_fields = ['book__title', 'reporter__email', 'note']
+    readonly_fields = ['book', 'reporter', 'reason', 'note', 'created_at', 'updated_at']
+    fields = ['book', 'reporter', 'reason', 'note', 'status', 'admin_notes', 'created_at', 'updated_at']

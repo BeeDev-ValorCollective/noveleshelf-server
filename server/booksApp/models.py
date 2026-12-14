@@ -239,6 +239,47 @@ class ChapterComment(models.Model):
         return f'{self.user.email} comment on chapter {self.chapter.chapter_number}'
 
 
+class BookReport(models.Model):
+    """
+    A reader reporting a book from the app (Apple guideline 1.2 / Google UGC
+    policy: users need a way to report objectionable content). Admins are
+    notified (notification code 'flagged_content') and work reports in
+    Django admin. One open report per reader per book -- a repeat report
+    updates the note instead of adding a row.
+    """
+    REASON_CHOICES = [
+        ('sexual_content', 'Sexual content beyond its rating'),
+        ('violence', 'Graphic violence beyond its rating'),
+        ('hate_harassment', 'Hate or harassment'),
+        ('copyright', 'Plagiarism or copyright'),
+        ('spam_scam', 'Spam or scam'),
+        ('other', 'Other'),
+    ]
+    STATUS_CHOICES = [
+        ('open', 'Open'),
+        ('reviewed', 'Reviewed -- action taken'),
+        ('dismissed', 'Dismissed'),
+    ]
+
+    book = models.ForeignKey(Book, on_delete=models.CASCADE, related_name='reports')
+    # SET_NULL so a report survives if the reporter's row is ever removed.
+    reporter = models.ForeignKey(
+        'userApp.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='book_reports'
+    )
+    reason = models.CharField(max_length=20, choices=REASON_CHOICES)
+    note = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open')
+    admin_notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Report on "{self.book.title}" ({self.get_reason_display()}) -- {self.status}'
+
+
 class UserBook(models.Model):
     user = models.ForeignKey('userApp.User', on_delete=models.CASCADE, related_name='user_books')
     book = models.ForeignKey(Book, on_delete=models.CASCADE, related_name='user_books')

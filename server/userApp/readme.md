@@ -40,6 +40,9 @@ Handles all authentication, user profiles, and admin user management.
 | GET | /api/user/author-request/my-requests/ | [Get my author requests](#get-my-author-requests) | Yes |
 | POST | /api/user/delete-account/ | [Delete my account](#delete-my-account) | Yes |
 | POST | /api/user/author-exit-request/ | [Author leave / delete request](#author-exit-request) | Yes |
+| GET | /api/user/blocks/ | [Blocked authors list](#blocking-authors) | Yes |
+| POST | /api/user/blocks/ | [Block an author](#blocking-authors) | Yes |
+| DELETE | /api/user/blocks/<user_id>/ | [Unblock](#blocking-authors) | Yes |
 | GET | /api/user/author-dashboard/ | [Author dashboard](#author-dashboard) | Yes |
 | GET | /api/user/free-author-dashboard/ | [Free author dashboard](#free-author-dashboard) | Yes |
 | | | | |
@@ -1005,10 +1008,21 @@ Content-Type     application/json
 - Deletion anonymizes rather than deleting the row (`account_deletion.anonymize_user`), because `Transaction` and `QuillPurchase` cascade from `User` and are needed for payouts/accounting:
   - Email/username become `deleted-<id>@deleted.invalid` / `deleted-<id>`; names, DOB, bio, avatar cleared; admin/mod usernames set to the placeholder
   - Author profiles: real names cleared, `is_active`/`is_publicly_visible` False, pen name kept; their visible books are hidden with `hidden_reason='author_left'` (owners keep unlocked chapters)
-  - Deleted: shelf (`UserBook`), reading progress, follows, `DailyActivity`, `DailyLoginReward`, push tokens, notifications, verification/reset/handoff tokens
+  - Deleted: shelf (`UserBook`), reading progress, follows, their own blocks (`UserBlock` as blocker), `DailyActivity`, `DailyLoginReward`, push tokens, notifications, verification/reset/handoff tokens
   - Wallet zeroed; account inactive, not staff/superuser, unusable password, all outstanding tokens blacklisted
   - Kept: transactions, purchases, reviews and comments (no longer show their name)
 - Sends a confirmation email to the original address before anonymizing
+
+---
+
+### Blocking authors
+Readers block authors from the Expo app (Apple guideline 1.2 / Google UGC policy). Blocks are user-level (`UserBlock`: `blocker`, `blocked`, unique pair), so blocking covers both of an author's profiles and, later, their comments.
+
+- `GET /api/user/blocks/` → `{"blocked": [{"user_id", "names": [pen names], "blocked_at"}]}` (Settings → Blocked Authors)
+- `POST /api/user/blocks/` — `{"user_id": 12}` or `{"author_username": "pen"}`. Blocks the account and unfollows both profiles. 400 for yourself or a non-author, 404 if not found. The author isn't told.
+- `DELETE /api/user/blocks/<user_id>/` → 204. Doesn't re-follow.
+
+Effect (`userApp/blocking.py`): for **logged-in** requests, the blocked user's books and author profiles are left out of the library list/search, featured, author lists (booksApp + `public/authors/`). The public author detail returns `is_blocked: true` with no bio/books, plus `user_id` for blocking. Books already on the blocker's shelf stay readable. Vite's library doesn't send auth, so it's unaffected (app-only for now). Account deletion removes the deleted user's own blocks. Also in Django admin (User blocks).
 
 ---
 

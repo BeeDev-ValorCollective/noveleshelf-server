@@ -5,6 +5,8 @@ from rest_framework import status
 from userApp.models import AuthorProfile, FreeAuthorProfile, UserFollowAuthor
 from booksApp.models import Book
 from booksApp.views.public_views import format_book_summary, get_visible_books
+from booksApp.platform_filters import exclude_hidden_ratings
+from userApp.blocking import exclude_blocked_profiles, is_blocked
 
 
 @api_view(['GET'])
@@ -24,6 +26,10 @@ def public_authors(request):
         user__is_active=True
     ).select_related('user')
 
+    # Leave out authors the logged-in reader blocked.
+    paid_authors = exclude_blocked_profiles(paid_authors, request)
+    free_authors = exclude_blocked_profiles(free_authors, request)
+
     if featured_only and featured_only.lower() == 'true':
         paid_authors = paid_authors.filter(is_featured=True)
         free_authors = free_authors.filter(is_featured=True)
@@ -40,11 +46,12 @@ def public_authors(request):
             'avatar_url': author.avatar_url.url if author.avatar_url else None,
             'tier': author.tier,
             'is_featured': author.is_featured,
-            'book_count': Book.objects.filter(
+            # Counts what this platform lists (iOS app: no E/X).
+            'book_count': exclude_hidden_ratings(Book.objects.filter(
                 author_profile=author,
                 status='approved',
                 is_visible=True
-            ).count()
+            ), request).count()
         })
 
     for author in free_authors:
@@ -57,11 +64,11 @@ def public_authors(request):
             'avatar_url': author.avatar_url.url if author.avatar_url else None,
             'tier': 'F2R',
             'is_featured': author.is_featured,
-            'book_count': Book.objects.filter(
+            'book_count': exclude_hidden_ratings(Book.objects.filter(
                 free_author_profile=author,
                 status='approved',
                 is_visible=True
-            ).count()
+            ), request).count()
 
         })
 
@@ -118,9 +125,9 @@ def public_author_detail(request, username):
 
     # their published books
     if author_type == 'paid':
-        books_qs = get_visible_books().filter(author_profile=profile).order_by('-created_at')
+        books_qs = get_visible_books(request).filter(author_profile=profile).order_by('-created_at')
     else:
-        books_qs = get_visible_books().filter(free_author_profile=profile).order_by('-created_at')
+        books_qs = get_visible_books(request).filter(free_author_profile=profile).order_by('-created_at')
 
     if author_type == 'paid':
         follower_count = UserFollowAuthor.objects.filter(
@@ -144,6 +151,19 @@ def public_author_detail(request, username):
         'book_count': books_qs.count(),
         'books': [format_book_summary(b) for b in books_qs],
         'follower_count': follower_count,
+        # For blocking from the app (user/blocks/). Books already expose
+        # author.user_id the same way.
+        'user_id': profile.user_id,
+        'is_blocked': False,
     }
+
+    # Blocked by the logged-in reader: the app shows "You blocked this
+    # author" + Unblock instead of their books and bio (books are already
+    # left out by get_visible_books).
+    if is_blocked(request, profile.user_id):
+        author_data['is_blocked'] = True
+        author_data['bio'] = None
+        author_data['books'] = []
+        author_data['book_count'] = 0
 
     return Response(author_data)

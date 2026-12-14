@@ -2,7 +2,7 @@ from django.urls import path
 from booksApp.views.reader_views import (
     my_library, my_library_remove_book, my_library_book_detail,
     chapter_read, chapter_unlock, set_auto_unlock_preference, reader_stats,
-    chapter_screenshot,
+    chapter_screenshot, report_book,
 )
 
 # api/books/reader/
@@ -13,6 +13,7 @@ urlpatterns = [
     path('library/<int:book_id>/', my_library_remove_book, name='my-library-remove-book'),
     path('library/book/<int:book_id>/', my_library_book_detail, name='my-library-book-detail'),
     path('library/book/<int:book_id>/auto-unlock/', set_auto_unlock_preference, name='set-auto-unlock-preference'),
+    path('books/<int:book_id>/report/', report_book, name='report-book'),
 
     # Reader - Chapters
     path('chapters/<int:chapter_id>/read/', chapter_read, name='chapter-read'),

@@ -779,3 +779,84 @@ def author_exit_request(request):
         'message': message,
         'request': AuthorRequestSerializer(author_request).data
     }, status=status.HTTP_201_CREATED)
+
+
+# ─── Blocking (Apple 1.2 / Google UGC) ───────────────────────────────────────
+
+def _author_names(user):
+    """Pen names / usernames of a user's author profiles, for the blocked list."""
+    names = []
+    for profile in (getattr(user, 'author_profile', None), getattr(user, 'free_author_profile', None)):
+        if profile:
+            name = profile.pen_name or profile.author_username
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def blocks(request):
+    """
+    GET  -- the authors this reader has blocked (Settings → Blocked authors).
+    POST -- block an author: {"user_id": 12} or {"author_username": "pen"}.
+            Blocks the account behind the author (both pen names) and
+            unfollows them. The author isn't told. See userApp/blocking.py.
+    """
+    from django.db.models import Q
+    from ..models import UserBlock
+
+    if request.method == 'GET':
+        rows = UserBlock.objects.filter(blocker=request.user).select_related(
+            'blocked', 'blocked__author_profile', 'blocked__free_author_profile'
+        )
+        return Response({
+            'blocked': [
+                {
+                    'user_id': row.blocked_id,
+                    'names': _author_names(row.blocked) or ['Author'],
+                    'blocked_at': row.created_at,
+                }
+                for row in rows
+            ]
+        })
+
+    target = None
+    user_id = request.data.get('user_id')
+    author_username = (request.data.get('author_username') or '').strip()
+    if user_id:
+        target = User.objects.filter(id=user_id).first()
+    elif author_username:
+        profile = (
+            AuthorProfile.objects.filter(author_username=author_username).select_related('user').first()
+            or FreeAuthorProfile.objects.filter(author_username=author_username).select_related('user').first()
+        )
+        target = profile.user if profile else None
+
+    if not target:
+        return Response({'error': 'Author not found.'}, status=status.HTTP_404_NOT_FOUND)
+    if target.id == request.user.id:
+        return Response({'error': "You can't block yourself."}, status=status.HTTP_400_BAD_REQUEST)
+    # Only authors can be blocked for now (comments will widen this).
+    if not (hasattr(target, 'author_profile') or hasattr(target, 'free_author_profile')):
+        return Response({'error': 'Only authors can be blocked.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    UserBlock.objects.get_or_create(blocker=request.user, blocked=target)
+    UserFollowAuthor.objects.filter(user=request.user).filter(
+        Q(author_profile__user=target) | Q(free_author_profile__user=target)
+    ).delete()
+
+    return Response({
+        'message': "Author blocked. Their books won't appear in your library or search.",
+        'user_id': target.id,
+    }, status=status.HTTP_201_CREATED)
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated])
+def unblock(request, user_id):
+    """Unblock an author. Doesn't re-follow them."""
+    from ..models import UserBlock
+
+    UserBlock.objects.filter(blocker=request.user, blocked_id=user_id).delete()
+    return Response(status=status.HTTP_204_NO_CONTENT)

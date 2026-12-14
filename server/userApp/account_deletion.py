@@ -49,7 +49,7 @@ def anonymize_user(user):
     from statsApp.models import DailyActivity
     from userApp.models import (
         UserFollowAuthor, UserPushToken, EmailVerificationToken,
-        PasswordResetToken, AuthHandoffToken, UserWallet,
+        PasswordResetToken, AuthHandoffToken, UserWallet, UserBlock,
     )
 
     placeholder = f'deleted-{user.id}'
@@ -124,6 +124,9 @@ def anonymize_user(user):
         UserBook.objects.filter(user=user).delete()
         UserReadingProgress.objects.filter(user=user).delete()
         UserFollowAuthor.objects.filter(user=user).delete()
+        # Their own block list goes; blocks others made against them stay
+        # (harmless, and keep a deleted author's books out of those shelves' lists).
+        UserBlock.objects.filter(blocker=user).delete()
         DailyActivity.objects.filter(user=user).delete()
         DailyLoginReward.objects.filter(user=user).delete()
         UserPushToken.objects.filter(user=user).delete()

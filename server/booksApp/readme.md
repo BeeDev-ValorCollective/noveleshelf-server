@@ -31,6 +31,8 @@ Handles all book, chapter, genre, and reading progress functionality.
 | POST | /api/books/admin/books/approve/ | [Approve book](#approve-book) | Yes |
 | POST | /api/books/admin/books/request-changes/ | [Request book changes](#request-book-changes) | Yes |
 | POST | /api/books/admin/books/reject/ | [Reject book](#reject-book) | Yes |
+| GET | /api/books/admin/reports/ | [List book reports](#book-reports) | Yes |
+| PATCH | /api/books/admin/reports/update/ | [Update book report](#book-reports) | Yes |
 
 > **Not yet built:** flagged review/comment moderation endpoints (`flagged/reviews/`, `flagged/comments/`, review/comment delete). Reviews and comments are not implemented anywhere in the app yet — see Parking Lot below.
 
@@ -72,6 +74,8 @@ Handles all book, chapter, genre, and reading progress functionality.
 | DELETE | /api/books/reader/library/<book_id>/ | [Remove book from library](#remove-book-from-library) | Yes |
 | GET | /api/books/reader/chapters/<chapter_id>/read/ | [Read chapter](#read-chapter) | Yes |
 | POST | /api/books/reader/chapters/<chapter_id>/unlock/ | [Unlock chapter](#unlock-chapter) | Yes |
+| POST | /api/books/reader/chapters/<chapter_id>/screenshot/ | [Report a screenshot](#screenshot-reports) | Yes |
+| POST | /api/books/reader/books/<book_id>/report/ | [Report a book](#book-reports) | Yes |
 
 > **Not yet built:** library detail view (single book within library context), reviews, comments, flagging. See Parking Lot below.
 
@@ -1384,6 +1388,7 @@ Content-Type     application/json
 - Use `is_visible: false` to hide a book from new readers without deleting it — existing unlocked chapters remain accessible
 - `is_visible` and `is_featured` accept booleans or `"true"`/`"false"` strings (`_parse_bool`)
 - Changing `is_visible` here sets `hidden_reason` to `admin` when hiding and clears it when showing
+- `content_rating_id` (optional) re-rates the book (Reports page). Moving a book to E/X also drops it from the iOS app's library (see [Platform library filter](#platform-library-filter-ios))
 - `is_featured` requires offline payment arrangement with author before setting
 - `admin_notes` are internal only — not visible to the author
 - `reader_notes` are visible to the author
@@ -2079,6 +2084,27 @@ None
 - Chapter list ordered by chapter number
 
 ---
+
+### Platform library filter (iOS)
+`booksApp/platform_filters.py` → `PLATFORM_HIDDEN_RATINGS = {'expo_ios': ['E', 'X']}`, keyed on the `X-Client-Platform` header. Apple's guideline 1.1.4 doesn't allow explicit sexual content (written included) at any age rating; client decision 2026-12-11. Android (`expo_android`), Expo web and Vite are **not** filtered — add a platform key to filter more, no app update needed.
+
+- **Filtered (discovery):** public book list/search, featured, public book detail, `reference-data` content ratings (no E/X filter choices), author pages and author book counts (`get_visible_books(request)`, `format_author_summary(..., request)`, userApp public author views).
+- **Not filtered ("Kindle-style"):** a book already on the reader's shelf — shelf, reader book detail, read and unlock all work. `reader_can_access_book(user, book, request)` treats a platform-hidden book like a hidden one for non-owners only (404 on detail/read/unlock), and adding it to the shelf from iOS returns 404. Readers add E/X books on the website, Android or the web app.
+- Owners of a platform-hidden book keep full access, unlocks included (unlike admin-hidden books).
+
+### Book reports
+Readers report a book from the Expo app ("Report this book", Apple guideline 1.2 / Google UGC policy).
+
+`POST /api/books/reader/books/<book_id>/report/` — body `{"reason": "<code>", "note": "optional, max 1000"}`. Reasons (`BookReport.REASON_CHOICES`): `sexual_content`, `violence`, `hate_harassment`, `copyright`, `spam_scam`, `other`. One open report per reader per book — reporting again updates the reason/note and doesn't re-notify. New reports send `flagged_content` to admins/moderators (email + bell) with book, reason, note and reporter. Returns 201 `{"message": ...}`; 400 for a missing/invalid reason; 404 if the book isn't approved.
+
+Admin (staff only), used by the Vite **Reports** page:
+- `GET /api/books/admin/reports/` — query: `status` (`open`/`reviewed`/`dismissed`), `reason`, `search` (book title, pen name, reporter email), plus the shared `order` (`newest`, `oldest`, `az`/`za` by book title) and `page_size`. Each row (`BookReportAdminSerializer`) includes the book (rating, visibility), the author (pen name, email, type, active), `open_reports_on_book` and `author_blocked_by_count`.
+- `PATCH /api/books/admin/reports/update/` — `{"report_id", "status", "admin_notes"}`. Book actions (hide/show, re-rate) go through `books/admin/books/update/`. Reporters and authors are never notified of the outcome.
+
+`BookReport` model: `book`, `reporter` (SET_NULL), `reason`, `note`, `status` (default `open`), `admin_notes`, timestamps. Also in Django admin (Book reports).
+
+### Screenshot reports
+`POST /api/books/reader/chapters/<chapter_id>/screenshot/` — the Expo reader calls this when iOS reports a screenshot while a chapter is open. Logs a statsApp `Event` (`event_type='chapter_screenshot'`, metadata `chapter_id`, `book_id`, `book_title`, platform from `X-Client-Platform`); review in Django admin → Events. Always 204 for a real chapter; never blocks reading.
 
 ## Parking Lot
 

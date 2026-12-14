@@ -7,6 +7,8 @@ from django.db.models import Q
 from booksApp.models import Book, BookPage, Chapter, Genre, RelationshipTag, Keyword, ContentRating
 from userApp.models import AuthorProfile, FreeAuthorProfile
 from booksApp.serializers import GenreSerializer, KeywordSerializer, RelationshipTagSerializer, ContentRatingSerializer
+from booksApp.platform_filters import exclude_hidden_ratings, hidden_ratings_for
+from userApp.blocking import exclude_blocked_books, exclude_blocked_profiles
 
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -107,23 +109,26 @@ def format_book_summary(book):
     }
 
 
-def format_author_summary(profile, author_type):
-    """Returns summary card data for an author."""
+def format_author_summary(profile, author_type, request=None):
+    """
+    Returns summary card data for an author. Pass request so book_count
+    matches what that platform lists (booksApp/platform_filters.py).
+    """
     name = get_display_name(profile, author_type)
     is_founding = getattr(profile, 'is_founding_author', False) if author_type == 'paid' else False
 
     if author_type == 'paid':
-        book_count = Book.objects.filter(
+        book_count = exclude_hidden_ratings(Book.objects.filter(
             author_profile=profile,
             status='approved',
             is_visible=True
-        ).count()
+        ), request).count()
     else:
-        book_count = Book.objects.filter(
+        book_count = exclude_hidden_ratings(Book.objects.filter(
             free_author_profile=profile,
             status='approved',
             is_visible=True
-        ).count()
+        ), request).count()
 
     return {
         'id': profile.id,
@@ -138,9 +143,14 @@ def format_author_summary(profile, author_type):
     }
 
 
-def get_visible_books():
-    """Base queryset for all publicly visible books."""
-    return Book.objects.filter(
+def get_visible_books(request=None):
+    """
+    Base queryset for all publicly visible books. With request, also drops
+    content ratings the requesting platform doesn't list (iOS app: E/X --
+    booksApp/platform_filters.py) and books by authors the logged-in reader
+    blocked (userApp/blocking.py).
+    """
+    books = Book.objects.filter(
         status='approved',
         is_visible=True
     ).select_related(
@@ -154,10 +164,15 @@ def get_visible_books():
         'relationship_tags__tag',
         'keywords__keyword',
     )
+    books = exclude_hidden_ratings(books, request)
+    return exclude_blocked_books(books, request)
 
 
-def get_visible_authors():
-    """Returns (paid_qs, free_qs) for all publicly visible authors."""
+def get_visible_authors(request=None):
+    """
+    Returns (paid_qs, free_qs) for all publicly visible authors. With request,
+    leaves out authors the logged-in reader blocked.
+    """
     paid = AuthorProfile.objects.filter(
         is_publicly_visible=True,
         is_active=True,
@@ -168,7 +183,7 @@ def get_visible_authors():
         is_active=True,
     ).select_related('user')
 
-    return paid, free
+    return exclude_blocked_profiles(paid, request), exclude_blocked_profiles(free, request)
 
 
 # ─── Featured ─────────────────────────────────────────────────────────────────
@@ -176,26 +191,26 @@ def get_visible_authors():
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def featured(request):
-    featured_books = get_visible_books().filter(is_featured=True).order_by('-updated_at')[:6]
+    featured_books = get_visible_books(request).filter(is_featured=True).order_by('-updated_at')[:6]
 
-    paid_authors = AuthorProfile.objects.filter(
+    paid_authors = exclude_blocked_profiles(AuthorProfile.objects.filter(
         is_featured=True,
         is_publicly_visible=True
-    ).select_related('user')[:4]
+    ).select_related('user'), request)[:4]
 
-    free_authors = FreeAuthorProfile.objects.filter(
+    free_authors = exclude_blocked_profiles(FreeAuthorProfile.objects.filter(
         is_featured=True,
         is_publicly_visible=True
-    ).select_related('user')
+    ).select_related('user'), request)
 
     authors = []
     for profile in paid_authors:
-        authors.append(format_author_summary(profile, 'paid'))
+        authors.append(format_author_summary(profile, 'paid', request))
 
     for profile in free_authors:
         if len(authors) >= 4:
             break
-        authors.append(format_author_summary(profile, 'free'))
+        authors.append(format_author_summary(profile, 'free', request))
 
     return Response({
         'featured_books': [format_book_summary(b) for b in featured_books],
@@ -214,7 +229,7 @@ def book_list(request):
         return author_list(request)
 
     # ── Books ──
-    books = get_visible_books()
+    books = get_visible_books(request)
 
     search = request.query_params.get('search')
     if search:
@@ -297,7 +312,7 @@ def book_list(request):
 
 def author_list(request):
     """Inner handler for ?view=authors — called from book_list."""
-    paid_qs, free_qs = get_visible_authors()
+    paid_qs, free_qs = get_visible_authors(request)
 
     search = request.query_params.get('search')
     if search:
@@ -333,9 +348,9 @@ def author_list(request):
     # build combined list
     authors = []
     for profile in paid_qs:
-        authors.append(format_author_summary(profile, 'paid'))
+        authors.append(format_author_summary(profile, 'paid', request))
     for profile in free_qs:
-        authors.append(format_author_summary(profile, 'free'))
+        authors.append(format_author_summary(profile, 'free', request))
 
     # ordering
     order = request.query_params.get('order', 'az')
@@ -375,7 +390,7 @@ def author_list(request):
 @permission_classes([AllowAny])
 def book_detail(request, book_id):
     try:
-        book = get_visible_books().get(id=book_id)
+        book = get_visible_books(request).get(id=book_id)
     except Book.DoesNotExist:
         return Response(
             {'error': 'Book not found'},
@@ -417,5 +432,8 @@ def book_reference_data(request):
         'genres': GenreSerializer(Genre.objects.filter(is_active=True), many=True).data,
         'keywords': KeywordSerializer(Keyword.objects.filter(is_active=True), many=True).data,
         'relationship_tags': RelationshipTagSerializer(RelationshipTag.objects.filter(is_active=True), many=True).data,
-        'content_ratings': ContentRatingSerializer(ContentRating.objects.all(), many=True).data,
+        # Filter options: no E/X choices on platforms that don't list them.
+        'content_ratings': ContentRatingSerializer(
+            ContentRating.objects.exclude(code__in=hidden_ratings_for(request)), many=True
+        ).data,
     })

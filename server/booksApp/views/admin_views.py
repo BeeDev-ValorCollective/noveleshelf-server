@@ -3,8 +3,8 @@ from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from booksApp.models import Genre, ContentRating, RelationshipTag, Keyword, Book
-from booksApp.serializers import GenreSerializer, ContentRatingSerializer, RelationshipTagSerializer, KeywordSerializer, BookAdminSerializer
+from booksApp.models import Genre, ContentRating, RelationshipTag, Keyword, Book, BookReport
+from booksApp.serializers import GenreSerializer, ContentRatingSerializer, RelationshipTagSerializer, KeywordSerializer, BookAdminSerializer, BookReportAdminSerializer
 from utils.admin_list import admin_order, admin_paginate
 from django.db.models import Q
 
@@ -525,6 +525,18 @@ def admin_update_book(request):
     is_featured = request.data.get('is_featured')
     admin_notes = request.data.get('admin_notes')
     reader_notes = request.data.get('reader_notes')
+    # Re-rating (Reports page: content beyond its rating). Moving a book to
+    # E/X also drops it from the iOS app's library (booksApp/platform_filters.py).
+    content_rating_id = request.data.get('content_rating_id')
+
+    if content_rating_id is not None:
+        rating = ContentRating.objects.filter(id=content_rating_id).first()
+        if not rating:
+            return Response(
+                {'error': 'Content rating not found'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        book.content_rating = rating
 
     if book_tier is not None:
         try:
@@ -700,4 +712,90 @@ def reject_book(request):
     return Response({
         'message': f'Book "{book.title}" rejected',
         'book': BookAdminSerializer(book).data
+    })
+
+
+# ─── Book reports (Vite /admin/reports) ──────────────────────────────────────
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def list_book_reports(request):
+    """
+    Reports readers sent from the app (Report this book). Filters:
+    status (open/reviewed/dismissed), reason, search (book title, pen name,
+    reporter email). Shared admin sort + pagination.
+    """
+    if not request.user.is_staff:
+        return Response(
+            {'error': 'You do not have permission to perform this action'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    reports = BookReport.objects.select_related(
+        'book', 'book__content_rating', 'reporter',
+        'book__author_profile__user', 'book__free_author_profile__user',
+    )
+
+    status_filter = request.query_params.get('status')
+    if status_filter:
+        reports = reports.filter(status=status_filter)
+
+    reason = request.query_params.get('reason')
+    if reason:
+        reports = reports.filter(reason=reason)
+
+    search = request.query_params.get('search', '').strip()
+    if search:
+        reports = reports.filter(
+            Q(book__title__icontains=search)
+            | Q(book__author_profile__pen_name__icontains=search)
+            | Q(book__free_author_profile__pen_name__icontains=search)
+            | Q(reporter__email__icontains=search)
+        )
+
+    reports = admin_order(request, reports, {
+        'newest': '-created_at',
+        'oldest': 'created_at',
+        'az': 'book__title',
+        'za': '-book__title',
+    })
+
+    return Response(admin_paginate(request, reports, BookReportAdminSerializer))
+
+
+@api_view(['PATCH'])
+@permission_classes([IsAuthenticated])
+def update_book_report(request):
+    """
+    Close or reopen a report: {"report_id", "status", "admin_notes"}.
+    status: open | reviewed (action taken) | dismissed (no action needed).
+    Book actions (hide, re-rate) go through books/update/; the reporter and
+    author are never notified of the outcome.
+    """
+    if not request.user.is_staff:
+        return Response(
+            {'error': 'You do not have permission to perform this action'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    report = BookReport.objects.filter(id=request.data.get('report_id')).first()
+    if not report:
+        return Response({'error': 'Report not found'}, status=status.HTTP_404_NOT_FOUND)
+
+    new_status = request.data.get('status')
+    admin_notes = request.data.get('admin_notes')
+
+    if new_status is not None:
+        if new_status not in dict(BookReport.STATUS_CHOICES):
+            return Response({'error': 'Invalid status'}, status=status.HTTP_400_BAD_REQUEST)
+        report.status = new_status
+
+    if admin_notes is not None:
+        report.admin_notes = admin_notes
+
+    report.save()
+
+    return Response({
+        'message': 'Report updated',
+        'report': BookReportAdminSerializer(report).data,
     })

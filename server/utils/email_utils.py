@@ -347,7 +347,9 @@ def _build_email_content(notification_code, user, triggered_by, context):
         ),
         'flagged_content': (
             'Novel eShelf — Flagged Content',
-            f'New flagged content requires review.\n\nType: {context.get("content_type", "Unknown")}\n\nLog in to the admin dashboard to review.'
+            f'New flagged content requires review.\n\nType: {context.get("content_type", "Unknown")}\n'
+            + (f'Book: {context.get("book_title")}\nReason: {context.get("reason", "")}\nNote: {context.get("note") or "(none)"}\nReported by: {user_email}\n' if context.get('book_title') else '')
+            + ('\nReview it in Django admin under Books → Book reports.' if context.get('book_title') else '\nLog in to the admin dashboard to review.')
         ),
         'author_deactivated': (
             'Novel eShelf — Author Deactivated',
@@ -377,7 +379,11 @@ def _build_bell_message(notification_code, user, triggered_by, context):
         'author_request_status_change': f'Your author request status changed to {context.get("status", "Unknown")}',
         'book_submitted_for_approval': f'New book submitted for approval: {context.get("book_title", "Unknown")}',
         'book_status_change': f'Your book "{context.get("book_title", "Unknown")}" status changed to {context.get("status", "Unknown")}',
-        'flagged_content': f'New flagged {context.get("content_type", "content")} requires review',
+        'flagged_content': (
+            f'Book reported: {context.get("book_title")} ({context.get("reason", "")})'
+            if context.get('book_title')
+            else f'New flagged {context.get("content_type", "content")} requires review'
+        ),
         'author_deactivated': f'Author {user_email} has been deactivated',
         'author_reactivated': f'Author {user_email} has been reactivated',
         'account_reactivation_requested': f'{user_email} requested account reactivation',

@@ -6,7 +6,7 @@ from rest_framework import status
 from django.shortcuts import get_object_or_404
 from django.db import transaction
 from django.utils import timezone
-from booksApp.models import Book, BookPage, Chapter, UserBook, UserReadingProgress
+from booksApp.models import Book, BookPage, BookReport, Chapter, UserBook, UserReadingProgress
 from booksApp.serializers.reader_serializers import (
     UserBookSerializer, ChapterReadSerializer, ChapterLockedSerializer
 )
@@ -14,6 +14,7 @@ from booksApp.views.public_views import format_book_summary
 from userApp.models import UserWallet
 from currencyApp.models import Transaction
 from statsApp.utils import record_daily_activity, log_event
+from booksApp.platform_filters import platform_hides_book
 from utils.verification import verification_required_response
 
 
@@ -22,7 +23,7 @@ from utils.verification import verification_required_response
 HIDDEN_BOOK_UNLOCK_MESSAGE = 'This book is no longer available for new unlocks.'
 
 
-def reader_can_access_book(user, book):
+def reader_can_access_book(user, book, request=None):
     """
     Reader-side access to a book. Same rules for every user -- the reader
     side always treats the requester as a reader (author/admin previews are
@@ -33,10 +34,16 @@ def reader_can_access_book(user, book):
       on their shelf. They keep free and already-unlocked chapters; new
       unlocks are refused (see chapter_read / chapter_unlock).
     - Not approved: nobody.
+    - Platform filter (pass request): on a platform that doesn't list the
+      book's content rating (iOS app: E/X -- booksApp/platform_filters.py),
+      treated like a hidden book: only readers who already have it on their
+      shelf. Unlike admin-hidden books, those readers keep full access
+      (unlocks included) -- see the chapter_read / chapter_unlock checks,
+      which only look at is_visible.
     """
     if book.status != 'approved':
         return False
-    if book.is_visible:
+    if book.is_visible and not platform_hides_book(request, book):
         return True
     return UserBook.objects.filter(user=user, book=book).exists()
 
@@ -162,6 +169,12 @@ def my_library(request):
 
     book = get_object_or_404(Book, id=book_id, is_visible=True, status='approved')
 
+    # Platforms that don't list this rating (iOS app: E/X) can't add it --
+    # same 404 as a hidden book. Add it on the website/Android/web app and it
+    # shows on the shelf everywhere.
+    if platform_hides_book(request, book):
+        return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+
     user_book, created = UserBook.objects.get_or_create(user=request.user, book=book)
 
     if not created:
@@ -205,7 +218,7 @@ def my_library_book_detail(request, book_id):
 
     # Hidden books stay readable for readers who already have them shelved;
     # 404 (not 403) for everyone else so a hidden book's existence isn't revealed.
-    if not reader_can_access_book(request.user, book):
+    if not reader_can_access_book(request.user, book, request):
         return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     chapters = Chapter.objects.filter(
@@ -312,7 +325,7 @@ def chapter_read(request, chapter_id):
         status='published'
     )
 
-    if not reader_can_access_book(request.user, chapter.book):
+    if not reader_can_access_book(request.user, chapter.book, request):
         return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     # Reading (free chapters included) requires a verified email.
@@ -383,7 +396,7 @@ def chapter_unlock(request, chapter_id):
         status='published'
     )
 
-    if not reader_can_access_book(request.user, chapter.book):
+    if not reader_can_access_book(request.user, chapter.book, request):
         return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 
     # Spending currency requires a verified email.
@@ -536,6 +549,60 @@ def chapter_screenshot(request, chapter_id):
         book_title=chapter.book.title,
     )
     return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def report_book(request, book_id):
+    """
+    A reader reports a book (Apple 1.2 / Google UGC). Body:
+      {"reason": "<BookReport.REASON_CHOICES code>", "note": "optional"}
+    One open report per reader per book -- reporting again updates the note.
+    Notifies admins/moderators with notification code 'flagged_content';
+    reports are reviewed in Django admin (Books → Book reports).
+    """
+    import threading
+    from utils.email_utils import send_notification
+
+    book = get_object_or_404(Book, id=book_id, status='approved')
+    reason = request.data.get('reason')
+    note = (request.data.get('note') or '').strip()[:1000]
+
+    valid_reasons = dict(BookReport.REASON_CHOICES)
+    if reason not in valid_reasons:
+        return Response(
+            {'error': 'Please choose a reason for your report.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    report = BookReport.objects.filter(book=book, reporter=request.user, status='open').first()
+    if report:
+        report.reason = reason
+        report.note = note or report.note
+        report.save()
+    else:
+        report = BookReport.objects.create(book=book, reporter=request.user, reason=reason, note=note)
+        thread = threading.Thread(
+            target=send_notification,
+            kwargs={
+                'notification_code': 'flagged_content',
+                'user': request.user,
+                'context': {
+                    'content_type': 'book',
+                    'book_title': book.title,
+                    'reason': valid_reasons[reason],
+                    'note': note,
+                    'report_id': report.id,
+                },
+            },
+        )
+        thread.daemon = True
+        thread.start()
+
+    return Response(
+        {'message': 'Thanks for letting us know. Our team will review this book.'},
+        status=status.HTTP_201_CREATED
+    )
 
 
 @api_view(['GET'])

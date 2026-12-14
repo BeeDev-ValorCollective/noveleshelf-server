@@ -20,4 +20,6 @@ urlpatterns = [
     path('reading-preferences/', user_views.reading_preferences),
     path('delete-account/', user_views.delete_account),
     path('author-exit-request/', user_views.author_exit_request),
+    path('blocks/', user_views.blocks),
+    path('blocks/<int:user_id>/', user_views.unblock),
 ]

@@ -328,6 +328,32 @@ class UserFollowAuthor(models.Model):
             return f'{self.user.email} follows author {self.author_profile}'
         return f'{self.user.email} follows free author {self.free_author_profile}'
 
+
+class UserBlock(models.Model):
+    """
+    A reader blocking another user (Apple guideline 1.2 / Google UGC policy).
+    Today only authors can be blocked; it's user-level so it covers both of
+    an author's profiles (paid + free) and, later, their comments.
+
+    Effect (Expo app only -- Vite doesn't send auth on library requests):
+    the blocked user's books and author profiles are left out of the
+    blocker's library, search, featured and author lists, and blocking
+    unfollows them. Books already on the blocker's shelf stay readable.
+    The blocked user is never told. See userApp/blocking.py.
+    """
+    blocker = models.ForeignKey(User, on_delete=models.CASCADE, related_name='blocks_made')
+    blocked = models.ForeignKey(User, on_delete=models.CASCADE, related_name='blocked_by')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(fields=['blocker', 'blocked'], name='unique_user_block'),
+        ]
+
+    def __str__(self):
+        return f'{self.blocker.email} blocked {self.blocked.email}'
+
 class UserPushToken(models.Model):
     PLATFORM_CHOICES = [
         ('android', 'Android'),
