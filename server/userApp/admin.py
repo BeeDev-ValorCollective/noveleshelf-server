@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth import get_user_model
-from .models import User, UserProfile, UserWallet, AdminProfile, AuthorProfile, FreeAuthorProfile, ModeratorProfile, AuthorRequest, EmailVerificationToken, PasswordResetToken, UserFollowAuthor, AuthHandoffToken
+from .models import User, UserProfile, UserWallet, AdminProfile, AuthorProfile, FreeAuthorProfile, ModeratorProfile, AuthorRequest, EmailVerificationToken, PasswordResetToken, UserFollowAuthor, AuthHandoffToken, UserBlock
 
 User = get_user_model()
 
@@ -132,3 +132,10 @@ admin.site.register(AuthorRequest, AuthorRequestAdmin)
 admin.site.register(EmailVerificationToken)
 admin.site.register(PasswordResetToken)
 admin.site.register(UserFollowAuthor, UserFollowAuthorAdmin)
+
+# Reader blocks (Expo: Block author). View-only record of who blocked whom.
+@admin.register(UserBlock)
+class UserBlockAdmin(admin.ModelAdmin):
+    list_display = ['blocker', 'blocked', 'created_at']
+    search_fields = ['blocker__email', 'blocked__email']
+    readonly_fields = ['blocker', 'blocked', 'created_at']

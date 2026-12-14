@@ -20,7 +20,24 @@ Houses reporting and analytics across the platform — admin-facing stats today,
 
 URLs follow the same split: `/api/stats/admin/`, with `/api/stats/author/` and `/api/stats/reader/` to be added later.
 
-This app currently has no models of its own — all admin endpoints below query existing models from other apps (`currencyApp.Transaction`). A future analytics feature (site visit / ad-source tracking) is planned to live here as well, and will likely introduce this app's first models.
+Models:
+- `DailyActivity` — one row per user, activity type (`login`, `read`), platform and day, with an `occurrence_count` (`record_daily_activity()` in `utils.py`). Reading streaks are derived from the `read` rows (`get_reading_streak()`).
+- `Event` — a raw event log, one row per action (`log_event()` in `utils.py`); see [Event log vocabulary](#event-log-vocabulary).
+
+Both are read-only in Django admin. The admin endpoints below query `currencyApp.Transaction`. A future analytics feature (site visit / ad-source tracking) is planned to live here as well.
+
+---
+
+## Event log vocabulary
+
+`Event.event_type` is a free string (see `models.Event`); types logged so far:
+
+| event_type | Logged by | metadata |
+|---|---|---|
+| `referral_code_redeem` | `currencyApp` `redeem_referral_code` — every attempt | `code`, `success`, `error_code` on failure |
+| `chapter_screenshot` | `booksApp` reader `chapters/<id>/screenshot/` — iOS screenshot while a chapter is open | `chapter_id`, `book_id`, `book_title` |
+
+Review in Django admin → Events (filter by event type to spot repeat offenders).
 
 ---
 

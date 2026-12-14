@@ -89,6 +89,26 @@ class Book(models.Model):
     book_tier = models.IntegerField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
     is_visible = models.BooleanField(default=True)
+    # Why the book is hidden (only meaningful when is_visible=False):
+    #   'admin'       -- hidden by an admin (test books, problems). Readers who
+    #                    have it keep free + unlocked chapters; no new unlocks.
+    #   'author_left' -- hidden because its author left the platform; shown
+    #                    again automatically if they rejoin. Unlock rules for
+    #                    this case are pending a client decision -- for now it
+    #                    behaves like 'admin'.
+    #                    Decided (Dec 8): it stays like 'admin' -- owners keep
+    #                    what they unlocked, no new unlocks. Leaving always
+    #                    hides the author's books, paid or free.
+    # Blank on an older hidden book means 'admin'.
+    hidden_reason = models.CharField(
+        max_length=20,
+        choices=[
+            ('admin', 'Hidden by admin'),
+            ('author_left', 'Author left the platform'),
+        ],
+        blank=True,
+        default='',
+    )
     is_featured = models.BooleanField(default=False)
     is_new = models.BooleanField(default=True)
     is_complete = models.BooleanField(default=False)
@@ -217,6 +237,47 @@ class ChapterComment(models.Model):
 
     def __str__(self):
         return f'{self.user.email} comment on chapter {self.chapter.chapter_number}'
+
+
+class BookReport(models.Model):
+    """
+    A reader reporting a book from the app (Apple guideline 1.2 / Google UGC
+    policy: users need a way to report objectionable content). Admins are
+    notified (notification code 'flagged_content') and work reports in
+    Django admin. One open report per reader per book -- a repeat report
+    updates the note instead of adding a row.
+    """
+    REASON_CHOICES = [
+        ('sexual_content', 'Sexual content beyond its rating'),
+        ('violence', 'Graphic violence beyond its rating'),
+        ('hate_harassment', 'Hate or harassment'),
+        ('copyright', 'Plagiarism or copyright'),
+        ('spam_scam', 'Spam or scam'),
+        ('other', 'Other'),
+    ]
+    STATUS_CHOICES = [
+        ('open', 'Open'),
+        ('reviewed', 'Reviewed -- action taken'),
+        ('dismissed', 'Dismissed'),
+    ]
+
+    book = models.ForeignKey(Book, on_delete=models.CASCADE, related_name='reports')
+    # SET_NULL so a report survives if the reporter's row is ever removed.
+    reporter = models.ForeignKey(
+        'userApp.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='book_reports'
+    )
+    reason = models.CharField(max_length=20, choices=REASON_CHOICES)
+    note = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='open')
+    admin_notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f'Report on "{self.book.title}" ({self.get_reason_display()}) -- {self.status}'
 
 
 class UserBook(models.Model):

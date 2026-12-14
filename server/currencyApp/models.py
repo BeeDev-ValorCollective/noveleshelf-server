@@ -20,6 +20,10 @@ class DailyLoginReward(models.Model):
     last_reward_date = models.DateField(null=True, blank=True)
     total_earned = models.IntegerField(default=0)
     current_streak_day = models.PositiveSmallIntegerField(default=0)
+    # Black Ink earned from daily logins while the user's email was
+    # unverified -- held here, paid out on verification
+    # (release_pending_login_rewards). Not included in total_earned until paid.
+    pending_black_ink = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

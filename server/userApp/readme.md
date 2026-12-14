@@ -22,11 +22,13 @@ Handles all authentication, user profiles, and admin user management.
 | POST | /api/auth/refresh/ | [Refresh Token](#refresh) | Yes - refresh token in body |
 | GET | /api/auth/verify-email/ | [Verify email address](#verify-email) | No |
 | POST | /api/auth/resend-verification/ | [Resend verification email](#resend-verification) | Yes |
+| POST | /api/auth/request-reactivation/ | [Request account reactivation](#request-reactivation) | No |
 | POST | /api/auth/forgot-password/ | [Request password reset](#forgot-password) | No |
 | POST | /api/auth/reset-password/ | [Reset password with token](#reset-password) | No |
 | | | | |
 | PATCH | /api/user/profile/update/ | [Update reader profile](#update-profile) | Yes |
 | PATCH | /api/user/default-role/update/ | [Update default login role](#update-default-login-role) | Yes |
+| PATCH | /api/user/reading-preferences/ | [Update reading preferences](#update-reading-preferences) | Yes |
 | PATCH | /api/user/admin-profile/update/ | [Update admin profile](#update-admin-profile) | Yes |
 | PATCH | /api/user/author-profile/update/ | [Update author profile](#update-author-profile-author-side) | Yes |
 | PATCH | /api/user/moderator-profile/update/ | [Update moderator profile](#update-moderator-profile) | Yes |
@@ -36,6 +38,11 @@ Handles all authentication, user profiles, and admin user management.
 | PATCH | /api/user/free-author-profile/update/ | [Update free author profile](#update-free-author-profile) | Yes |
 | POST | /api/user/author-request/submit/ | [Submit author request](#submit-author-request) | Yes |
 | GET | /api/user/author-request/my-requests/ | [Get my author requests](#get-my-author-requests) | Yes |
+| POST | /api/user/delete-account/ | [Delete my account](#delete-my-account) | Yes |
+| POST | /api/user/author-exit-request/ | [Author leave / delete request](#author-exit-request) | Yes |
+| GET | /api/user/blocks/ | [Blocked authors list](#blocking-authors) | Yes |
+| POST | /api/user/blocks/ | [Block an author](#blocking-authors) | Yes |
+| DELETE | /api/user/blocks/<user_id>/ | [Unblock](#blocking-authors) | Yes |
 | GET | /api/user/author-dashboard/ | [Author dashboard](#author-dashboard) | Yes |
 | GET | /api/user/free-author-dashboard/ | [Free author dashboard](#free-author-dashboard) | Yes |
 | | | | |
@@ -53,6 +60,8 @@ Handles all authentication, user profiles, and admin user management.
 | POST | /api/admin/users/reactivate-author/ | [Reactivate author profile](#reactivate-author) | Yes |
 | PATCH | /api/admin/users/free-author/update/ | [Admin update free author](#admin-update-free-author) | Yes |
 | POST | /api/admin/users/resend-verification/ | [Admin resend verification email](#admin-resend-verification) | Yes |
+| POST | /api/admin/users/reactivate-and-verify/ | [Reactivate and send verification email](#reactivate-and-verify) | Yes |
+| POST | /api/admin/users/delete-account/ | [Admin delete account](#admin-delete-account) | Yes |
 
 ### Follow endpoints (`/api/follow/`)
 
@@ -219,7 +228,7 @@ Content-Type    application/json
 ```json
 400: {"error": "Email and password are required"}
 401: {"error": "Invalid credentials"}
-401: {"error": "Your account has been deactivated due to unverified email. Please use the resend verification option to reactivate your account."}
+401: {"error": "Your account was deactivated because your email wasn't verified. Request reactivation and an admin will send you a new verification email.", "code": "unverified_deactivated"}
 401: {"error": "Your account has been deactivated. Please contact support."}
 ```
 
@@ -267,12 +276,16 @@ None
     "id": 1,
     "email": "user@example.com",
     "date_of_birth": "1990-01-01",
+    "date_joined": "2026-04-08T12:00:00Z",
     "default_login_role": "reader",
     "profile": {
         "username": null,
         "avatar_url": null,
         "bio": null,
-        "created_at": "2026-04-08T12:00:00Z"
+        "created_at": "2026-04-08T12:00:00Z",
+        "reading_theme": "dark",
+        "reading_font_size": 18,
+        "shelf_sort": "recent"
     },
     "wallet": {
         "quill_balance": 0,
@@ -313,7 +326,8 @@ Content-Type    application/json
 #### Success response 200:
 ```json
 {
-    "access": "eyJ..."
+    "access": "eyJ...",
+    "refresh": "eyJ..."
 }
 ```
 #### Error response 401:
@@ -322,6 +336,8 @@ Content-Type    application/json
     "detail": "Token is invalid or expired"
 }
 ```
+#### Notes:
+- Refresh tokens rotate (`ROTATE_REFRESH_TOKENS` + `BLACKLIST_AFTER_ROTATION`): the `refresh` sent in is blacklisted and a new one is returned. Save it, or the next refresh returns 401.
 
 ---
 
@@ -352,9 +368,11 @@ None
 ```
 #### Notes:
 - No auth required — user clicks link from email
-- Token expires after 24 hours
+- Token expires after 7 days (matches the email text and the 7-day grace period; `utils/token_utils.py`)
 - Once used token cannot be used again
 - Frontend should call this endpoint when user lands on /verify-email?token=xyz
+- On success also pays out any pending referral reward (`apply_pending_referral_reward`) and daily login Black Ink held while unverified (`release_pending_login_rewards`)
+- What unverified users can do: browse, add books to their shelf, follow authors. Reading chapters and earning/spending currency return 403 `verification_required` (see booksApp / currencyApp READMEs)
 
 ---
 
@@ -382,8 +400,28 @@ None
 #### Notes:
 - Auth required — user must be logged in
 - Invalidates any existing unused tokens before sending new one
-- New token expires after 24 hours
+- New token expires after 7 days
 - Use this endpoint for the resend button on the verification reminder page
+
+---
+
+### Request reactivation
+For users deactivated by the nightly cron for not verifying their email (login returns 401 with `code: "unverified_deactivated"`). Public — the user can't log in.
+#### Body:
+```json
+{
+    "email": "user@example.com",
+    "note": "optional, max 500 chars"
+}
+```
+#### Success response 200 (always the same):
+```json
+{"message": "Thanks. If that account needs reactivating, an admin will review your request and send you a new verification email."}
+```
+#### Notes:
+- Only acts when the account exists, is inactive and is unverified: saves the note to `User.reactivation_note` (latest note always kept), sets `User.reactivation_requested_at` and sends the `account_reactivation_requested` notification (bell + email to all admins/moderators, with the note)
+- At most one admin notification per account per 24 hours; same response either way, so it can't be used to check whether an email has an account
+- Admins handle it with [Reactivate and send verification email](#reactivate-and-verify); `GET /api/admin/users/list/?reactivation_requested=true` lists pending requests
 
 ---
 
@@ -652,6 +690,41 @@ Content-Type     application/json
 
 ---
 
+### Update reading preferences
+`PATCH /api/user/reading-preferences/`
+#### Headers:
+```
+Authorization    Bearer <access_token>
+Content-Type     application/json
+```
+#### Body (all optional — send only what changed):
+```json
+{
+    "reading_theme": "dark",
+    "reading_font_size": 18,
+    "shelf_sort": "recent"
+}
+```
+#### Success response 200:
+```json
+{
+    "reading_theme": "dark",
+    "reading_font_size": 18,
+    "shelf_sort": "recent"
+}
+```
+#### Error response 400:
+```json
+{"shelf_sort": ["Invalid shelf sort."]}
+```
+#### Notes:
+- Stored on `UserProfile` and returned in the `profile` object of `/me/`, so the settings follow the reader across devices
+- `reading_theme`: light, dark (default), sepia, amoled
+- `reading_font_size`: 12–32 (default 18)
+- `shelf_sort` — the app's default shelf order: `recent` (default, last read then added), `read_old` (least recently read), `added_new`, `added_old`, `az`, `za` (by title). The shelf's own sort button is a one-off and doesn't call this
+
+---
+
 ### Change password
 #### Headers:
 ```
@@ -855,12 +928,16 @@ Content-Type     application/json
 400: {"error": "Invalid request type. Must be one of: new_author, new_genre, tier_review, contract_addendum, leave_platform, rejoin_platform"}
 400: {"error": "You already have a paid author profile. Use author_change request types instead."}
 400: {"error": "You must be a paid author to submit this type of request"}
+400: {"error": "You don't have an author profile to rejoin."}
+400: {"error": "Please choose which author profile you want back: paid, free or both."}
 400: {"error": "You already have an active request. Please wait for it to be resolved before submitting a new one."}
 ```
 #### Notes:
 - Email must be verified before submitting
 - `new_author` request type is for readers and free authors only
+- `rejoin_platform` is for paid or free authors who left (profile `is_active=False`). Optional `author_type` (`paid`, `free`, `both`) is required only when both profiles are switched off; otherwise it's set automatically. Stored on the request. Needs admin approval for paid and free authors. Vite shows a "Rejoin as an Author" card on the dashboard for these users (`RejoinAuthorRequest.jsx`)
 - All other request types are for paid authors only
+- Leaving and deleting go through [author exit request](#author-exit-request), not this endpoint
 - Only one active request allowed at a time — pending or in_progress
 - `bio`, `genre_interest` and `writing_sample_link` are all optional
 - `writing_sample_link` should be a URL to external writing samples
@@ -902,6 +979,85 @@ None
 - `admin_notes` and `contact_attempted` are not returned — admin only
 - Status values: pending, in_progress, approved, not_at_this_time, cleared
 - `not_at_this_time` and `cleared` statuses mean the request is closed and a new one can be submitted
+
+---
+
+### Delete my account
+#### Headers:
+```
+Authorization    Bearer <access_token>
+Content-Type     application/json
+```
+#### Body:
+```json
+{"password": "password123"}
+```
+#### Success response 200:
+```json
+{"message": "Your account has been deleted."}
+```
+#### Error responses:
+```json
+400: {"error": "Incorrect password."}
+403: {"error": "Super admin accounts can't be deleted. Another super admin must be assigned first."}
+400: {"error": "<why author accounts can't be deleted instantly>", "author_request_required": true}
+```
+#### Notes:
+- Required by Apple (5.1.1(v)). Available in Expo Settings and Vite Update Profile (`DeleteAccountSection`)
+- Readers, admins and moderators: instant. Super admins: refused. Authors (paid or free): refused with `author_request_required` -- they use [author exit request](#author-exit-request)
+- Deletion anonymizes rather than deleting the row (`account_deletion.anonymize_user`), because `Transaction` and `QuillPurchase` cascade from `User` and are needed for payouts/accounting:
+  - Email/username become `deleted-<id>@deleted.invalid` / `deleted-<id>`; names, DOB, bio, avatar cleared; admin/mod usernames set to the placeholder
+  - Author profiles: real names cleared, `is_active`/`is_publicly_visible` False, pen name kept; their visible books are hidden with `hidden_reason='author_left'` (owners keep unlocked chapters)
+  - Deleted: shelf (`UserBook`), reading progress, follows, their own blocks (`UserBlock` as blocker), `DailyActivity`, `DailyLoginReward`, push tokens, notifications, verification/reset/handoff tokens
+  - Wallet zeroed; account inactive, not staff/superuser, unusable password, all outstanding tokens blacklisted
+  - Kept: transactions, purchases, reviews and comments (no longer show their name)
+- Sends a confirmation email to the original address before anonymizing
+
+---
+
+### Blocking authors
+Readers block authors from the Expo app (Apple guideline 1.2 / Google UGC policy). Blocks are user-level (`UserBlock`: `blocker`, `blocked`, unique pair), so blocking covers both of an author's profiles and, later, their comments.
+
+- `GET /api/user/blocks/` → `{"blocked": [{"user_id", "names": [pen names], "blocked_at"}]}` (Settings → Blocked Authors)
+- `POST /api/user/blocks/` — `{"user_id": 12}` or `{"author_username": "pen"}`. Blocks the account and unfollows both profiles. 400 for yourself or a non-author, 404 if not found. The author isn't told.
+- `DELETE /api/user/blocks/<user_id>/` → 204. Doesn't re-follow.
+
+Effect (`userApp/blocking.py`): for **logged-in** requests, the blocked user's books and author profiles are left out of the library list/search, featured, author lists (booksApp + `public/authors/`). The public author detail returns `is_blocked: true` with no bio/books, plus `user_id` for blocking. Books already on the blocker's shelf stay readable. Vite's library doesn't send auth, so it's unaffected (app-only for now). Account deletion removes the deleted user's own blocks. Also in Django admin (User blocks).
+
+---
+
+### Author exit request
+#### Headers:
+```
+Authorization    Bearer <access_token>
+Content-Type     application/json
+```
+#### Body:
+```json
+{
+    "password": "password123",
+    "request_type": "leave_platform",
+    "author_type": "paid",
+    "note": "optional, max 1000 chars"
+}
+```
+#### Success response 201:
+```json
+{"message": "Your request to stop being an author has been sent. ...", "request": {...}}
+```
+#### Error responses:
+```json
+400: {"error": "Incorrect password."}
+400: {"error": "request_type must be leave_platform or delete_account"}
+400: {"error": "Only authors can submit this request."}
+400: {"error": "Please choose which author profile you are leaving: paid, free or both."}
+400: {"error": "You already have this request open. We will be in touch."}
+```
+#### Notes:
+- Password-confirmed. Paid and free authors follow the same rules
+- `leave_platform`: stop being an author, keep the reader account. `author_type` is required only when the user has both profiles
+- `delete_account`: delete the whole account once the author business is wrapped up. No `author_type`
+- Creates an `AuthorRequest` (note stored in `bio`) and sends `new_author_request` to admins. Nothing changes until an admin [approves](#approve-author-request) it
 
 ---
 
@@ -1354,6 +1510,11 @@ None
 ```
 role         filter by role: reader, author, free_author, any_author, admin, moderator
 is_active    filter by active status: true, false
+search       case-insensitive match on email
+is_verified  filter by email verification: true, false
+reactivation_requested   true = only users with a pending reactivation request
+order        newest (default), oldest, az, za — date_joined for newest/oldest, email for az/za
+page_size    10, 25, 50, or 100 — anything else falls back to 20
 page         page number, defaults to 1
 ```
 #### Success response 200:
@@ -1370,6 +1531,7 @@ page         page number, defaults to 1
             "id": 1,
             "email": "user@example.com",
             "date_of_birth": "1990-01-01",
+            "date_joined": "2026-04-22T18:00:55.174230Z",
             "default_login_role": "reader",
             "profile": {...},
             "wallet": {...},
@@ -1396,8 +1558,8 @@ page         page number, defaults to 1
 - `role=free_author` returns free authors only
 - `role=any_author` returns both paid and free authors
 - `is_active=false` returns deactivated users
-- Results are paginated at 20 per page
-- Use `page` param to navigate through results
+- Sorting and pagination come from `utils/admin_list.py` (`admin_order`, `admin_paginate`), shared with the author request and admin book lists. `id` is a tie-breaker so rows can't shift between pages
+- `search` runs across all users, not just the current page
 
 ---
 
@@ -1415,6 +1577,8 @@ None
 status              filter by status: pending, in_progress, approved, not_at_this_time, cleared
 request_type        filter by type: new_author, new_genre, tier_review, contract_addendum, leave_platform, rejoin_platform
 contact_attempted   filter by contact status: true, false
+order               newest (default), oldest, az, za — created_at for newest/oldest, user email for az/za
+page_size           10, 25, 50, or 100 — anything else falls back to 20
 page                page number, defaults to 1
 ```
 #### Success response 200:
@@ -1557,10 +1721,13 @@ Authorization     Bearer <access_token>
 - Admin access required
 - `first_name` and `last_name` required only for `new_author` request type
 - Automatically creates `AuthorProfile` for `new_author` requests
-- `leave_platform` approval sets `author_profile.is_active` and `is_publicly_visible` to False
-- `rejoin_platform` approval sets `author_profile.is_active` back to True
+- `leave_platform` / `rejoin_platform` apply to the profiles in the request's `author_type` (`paid`, `free`, `both`; null on older requests = every author profile)
+- `leave_platform` approval sets the profiles' `is_active` and `is_publicly_visible` to False, resets `default_login_role` to reader if it pointed at a left role, and hides their visible books with `hidden_reason='author_left'`. Books already hidden by an admin keep `hidden_reason='admin'`. Readers who own the books keep free and unlocked chapters; no new unlocks
+- `rejoin_platform` approval switches the profiles back on and shows only their `author_left` books again
+- `delete_account` approval emails the user, then anonymizes the account (see [delete my account](#delete-my-account)), including hiding their books. Super admins are refused
+- Switched-off author profiles lose author access (`userApp/author_access.py`) and their roles are hidden in Vite/Expo role switchers
 - Approval email sent to user automatically on approval
-- Email subject and message vary based on request type
+- Email subject and message vary based on request type; the rejoin email names the profile type (paid, free or both)
 - For other request types (new_genre, tier_review etc.) admin handles changes manually after approval
 
 ---
@@ -1717,8 +1884,55 @@ Authorization     Bearer <access_token>
 #### Notes:
 - Admin access required
 - Invalidates any existing unused verification tokens before sending new one
-- New token expires after 24 hours
+- New token expires after 7 days
 - Use when a user reports not receiving their verification email or token has expired
+
+---
+
+### Reactivate and send verification email
+`POST /api/admin/users/reactivate-and-verify/` — admin only.
+#### Body:
+```json
+{"user_id": 5}
+```
+#### Success response 200:
+```json
+{"message": "user@example.com reactivated and a new verification email was sent.", "user": {...}}
+```
+#### Error responses:
+```json
+400: {"error": "user_id is required"}
+400: {"error": "User email is already verified -- use Reactivate instead"}
+403: {"error": "You do not have permission to perform this action"}
+404: {"error": "User not found"}
+```
+#### Notes:
+- For users deactivated for not verifying (usually from a [reactivation request](#request-reactivation))
+- Sets `is_active=True`, restarts the 7-day `verification_grace_ends` (otherwise the nightly cron would deactivate them again), clears `reactivation_requested_at` and `reactivation_note`, invalidates old verification tokens and sends a new verification email
+
+---
+
+### Admin delete account
+`POST /api/admin/users/delete-account/` — admin only. Delete button in Vite User Management.
+#### Body:
+```json
+{"user_id": 5}
+```
+#### Success response 200:
+```json
+{"message": "user@example.com has been deleted (anonymized)."}
+```
+#### Error responses:
+```json
+400: {"error": "user_id is required"}
+400: {"error": "Use Delete account in your own settings instead."}
+403: {"error": "Super admin accounts can't be deleted."}
+403: {"error": "You do not have permission to perform this action"}
+404: {"error": "User not found"}
+```
+#### Notes:
+- Emails the user, then anonymizes the same way as [delete my account](#delete-my-account), including hiding an author's books
+- Can't be used on yourself or a super admin
 
 ---
 
@@ -1727,7 +1941,8 @@ Authorization     Bearer <access_token>
 > Things known to be missing or not yet decided — not blockers for current testing, but worth tracking.
 
 - **Book count on public authors / dashboards** — several endpoints have a TODO to include book stats once `booksApp` querying is wired in here; not yet done.
-- **Book visibility cascade on author deactivate/reactivate** — deactivating or reactivating an author profile does not yet automatically hide/show their books in `booksApp`. Currently manual.
+- **Book visibility cascade on admin deactivate/reactivate author** — the direct `deactivate-author` / `reactivate-author` endpoints don't hide/show books. Leave/rejoin requests and account deletion do.
+- **Author who passes away** — client handles case by case (estate addendum); admin hides/shows books from the Books page.
 - **Email change security enhancement** — old-address notification with a revert option on email change is planned but not built.
 - **Reactivate user mandatory password reset** — planned but not built; reactivating currently restores access immediately with the existing password.
 - **Avatar uploads accept non-file values** — all five profile update views read `avatar_url` from `request.data` and save any non-empty value, so a string (e.g. `"[object Object]"` from a bad web FormData) is stored as the avatar path. Reading from `request.FILES` would ignore non-files.

@@ -36,6 +36,13 @@ class User(AbstractUser):
     )
     is_verified = models.BooleanField(default=False)
     verification_grace_ends = models.DateTimeField(null=True, blank=True)
+    # Set when a deactivated, unverified user asks to be reactivated from the
+    # login screen (auth/request-reactivation/). Cleared when an admin uses
+    # "Reactivate and send verification email".
+    reactivation_requested_at = models.DateTimeField(null=True, blank=True)
+    # Optional note the user sent with their reactivation request (shown in
+    # the admin Reactivation Requests panel). Cleared with the request.
+    reactivation_note = models.TextField(blank=True, default='')
     # Terms agreements
     free_author_agreed_to_terms = models.BooleanField(default=False)
     free_author_agreed_at = models.DateTimeField(null=True, blank=True)
@@ -81,6 +88,20 @@ class UserProfile(models.Model):
         default='dark'
     )
     reading_font_size = models.PositiveSmallIntegerField(default=18)
+    # Default order for the reader's shelf in the app. 'recent' matches the
+    # shelf endpoint's own order (last read, then added).
+    shelf_sort = models.CharField(
+        max_length=10,
+        choices=[
+            ('recent', 'Recently read'),
+            ('read_old', 'Least recently read'),
+            ('added_new', 'Recently added'),
+            ('added_old', 'Oldest added'),
+            ('az', 'Title A – Z'),
+            ('za', 'Title Z – A'),
+        ],
+        default='recent'
+    )
 
     def __str__(self):
         return f'{self.user.email} profile'
@@ -186,6 +207,8 @@ class AuthorRequest(models.Model):
         ('contract_addendum', 'Contract Addendum'),
         ('leave_platform', 'Leave Platform'),
         ('rejoin_platform', 'Rejoin Platform'),
+        # Author asked to delete their whole account (business wrapped up first).
+        ('delete_account', 'Delete Account'),
     ]
 
     STATUS_CHOICES = [
@@ -198,6 +221,15 @@ class AuthorRequest(models.Model):
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='author_requests')
     request_type = models.CharField(max_length=20, choices=REQUEST_TYPES)
+    # leave_platform / rejoin_platform: which author profile the request is
+    # about. Null on older requests and other types (treated as every author
+    # profile the user has).
+    author_type = models.CharField(
+        max_length=10,
+        choices=[('paid', 'Paid author'), ('free', 'Free author'), ('both', 'Both')],
+        null=True,
+        blank=True,
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
     bio = models.TextField(null=True, blank=True)
     genre_interest = models.CharField(max_length=100, null=True, blank=True)
@@ -295,6 +327,32 @@ class UserFollowAuthor(models.Model):
         if self.author_profile:
             return f'{self.user.email} follows author {self.author_profile}'
         return f'{self.user.email} follows free author {self.free_author_profile}'
+
+
+class UserBlock(models.Model):
+    """
+    A reader blocking another user (Apple guideline 1.2 / Google UGC policy).
+    Today only authors can be blocked; it's user-level so it covers both of
+    an author's profiles (paid + free) and, later, their comments.
+
+    Effect (Expo app only -- Vite doesn't send auth on library requests):
+    the blocked user's books and author profiles are left out of the
+    blocker's library, search, featured and author lists, and blocking
+    unfollows them. Books already on the blocker's shelf stay readable.
+    The blocked user is never told. See userApp/blocking.py.
+    """
+    blocker = models.ForeignKey(User, on_delete=models.CASCADE, related_name='blocks_made')
+    blocked = models.ForeignKey(User, on_delete=models.CASCADE, related_name='blocked_by')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(fields=['blocker', 'blocked'], name='unique_user_block'),
+        ]
+
+    def __str__(self):
+        return f'{self.blocker.email} blocked {self.blocked.email}'
 
 class UserPushToken(models.Model):
     PLATFORM_CHOICES = [

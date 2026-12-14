@@ -5,12 +5,39 @@ from rest_framework.response import Response
 from django.contrib.auth import get_user_model
 from ..serializers import AdminProfileSerializer, AuthorProfileSerializer, ModeratorProfileSerializer, UserSerializer, FreeAuthorProfileSerializer, AuthorRequestAdminSerializer, AuthorRequestSerializer
 from ..models import AdminProfile, AuthorProfile, ModeratorProfile, FreeAuthorProfile, AuthorRequest, EmailVerificationToken
-from utils.email_utils import send_author_approved_email, send_author_deactivated_email, send_author_reactivated_email, send_notification, send_verification_email
+from utils.email_utils import send_author_approved_email, send_author_deactivated_email, send_author_reactivated_email, send_notification, send_verification_email, send_account_deleted_email
 from django.db.models import Q
 from utils.admin_list import admin_order, admin_paginate
+from django.utils import timezone
+from datetime import timedelta
+from ..account_deletion import anonymize_user, is_super_admin
+from ..author_access import active_author_profile, active_free_author_profile
 import threading
 
 User = get_user_model()
+
+def _author_profiles_for(user, author_type):
+    """
+    Author profiles a leave/rejoin request applies to. author_type is
+    'paid', 'free', 'both', or None (older requests) = every author profile
+    the user has.
+    """
+    profiles = []
+    if author_type in ('paid', 'both', None) and hasattr(user, 'author_profile'):
+        profiles.append(user.author_profile)
+    if author_type in ('free', 'both', None) and hasattr(user, 'free_author_profile'):
+        profiles.append(user.free_author_profile)
+    return profiles
+
+
+def _books_for_profile(profile):
+    """Books owned by a paid (AuthorProfile) or free (FreeAuthorProfile) profile."""
+    from booksApp.models import Book
+    if isinstance(profile, AuthorProfile):
+        return Book.objects.filter(author_profile=profile)
+    return Book.objects.filter(free_author_profile=profile)
+
+
 
 
 @api_view(['POST'])
@@ -345,6 +372,15 @@ def list_users(request):
     if search:
         users = users.filter(email__icontains=search)
 
+    is_verified = request.query_params.get('is_verified')
+    if is_verified is not None:
+        users = users.filter(is_verified=is_verified.lower() == 'true')
+
+    # Users who asked to be reactivated from the login screen and haven't
+    # been handled yet (Reactivation Requests panel).
+    if request.query_params.get('reactivation_requested', '').lower() == 'true':
+        users = users.filter(reactivation_requested_at__isnull=False)
+
     users = admin_order(request, users, {
         'newest': '-date_joined',
         'oldest': 'date_joined',
@@ -520,22 +556,87 @@ def approve_author_request(request):
         )
 
     elif author_request.request_type == 'leave_platform':
-        if hasattr(user, 'author_profile'):
-            user.author_profile.is_active = False
-            user.author_profile.is_publicly_visible = False
-            user.author_profile.save()
+        # Paid, free or both (author_request.author_type). Same rules for
+        # paid and free authors. The profile is switched off, never deleted
+        # (books/followers/earnings point at it); the user keeps their
+        # reader account. Switched-off profiles lose author access
+        # (userApp/author_access.py).
+        profiles = _author_profiles_for(user, author_request.author_type)
+        for profile in profiles:
+            profile.is_active = False
+            profile.is_publicly_visible = False
+            profile.save()
+
+        # Don't leave them logging in to an author role they no longer have.
+        if (
+            (user.default_login_role == 'author' and not active_author_profile(user))
+            or (user.default_login_role == 'free_author' and not active_free_author_profile(user))
+        ):
+            user.default_login_role = 'reader'
+            user.save(update_fields=['default_login_role'])
+
+        # Their books: whether they're hidden from new readers (and what
+        # happens to unlocks/earnings) is pending a client decision, so books
+        # are left as they are for now. When hidden for this reason they get
+        # Book.hidden_reason='author_left' so rejoining can show them again.
+        # Client decision (Dec 8): leaving always hides the books, paid or
+        # free. Readers who own a book keep the chapters they've unlocked; no
+        # new unlocks (same as admin-hidden, booksApp reader_views). Only
+        # visible books are marked author_left -- books an admin already hid
+        # keep hidden_reason='admin' so a rejoin doesn't bring them back.
+        for profile in profiles:
+            _books_for_profile(profile).filter(is_visible=True).update(
+                is_visible=False,
+                hidden_reason='author_left',
+            )
 
     elif author_request.request_type == 'rejoin_platform':
-        if hasattr(user, 'author_profile'):
-            user.author_profile.is_active = True
-            user.author_profile.save()
+        profiles = _author_profiles_for(user, author_request.author_type)
+        for profile in profiles:
+            profile.is_active = True
+            profile.is_publicly_visible = True
+            profile.save()
+
+        # Show again only the books hidden because they left -- books an
+        # admin hid for other reasons stay hidden.
+        for profile in profiles:
+            _books_for_profile(profile).filter(
+                is_visible=False,
+                hidden_reason='author_left',
+            ).update(is_visible=True, hidden_reason='')
+
+    elif author_request.request_type == 'delete_account':
+        # Only approve once their author business is wrapped up.
+        if is_super_admin(user):
+            return Response(
+                {'error': "Super admin accounts can't be deleted."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Email the real address first -- anonymizing replaces it.
+        original_email = user.email
+        thread = threading.Thread(target=send_account_deleted_email, args=(original_email,))
+        thread.daemon = True
+        thread.start()
+
+        author_request.status = 'approved'
+        author_request.save()
+        anonymize_user(user)
+
+        return Response({
+            'message': f'{original_email} has been deleted (anonymized).',
+            'request': AuthorRequestAdminSerializer(author_request).data
+        }, status=status.HTTP_200_OK)
 
     # mark request as approved
     author_request.status = 'approved'
     author_request.save()
 
     # send approval email
-    thread = threading.Thread(target=send_author_approved_email, args=(user, author_request.request_type))
+    thread = threading.Thread(
+        target=send_author_approved_email,
+        args=(user, author_request.request_type, author_request.author_type),
+    )
     thread.daemon = True
     thread.start()
 
@@ -757,4 +858,118 @@ def admin_resend_verification(request):
 
     return Response({
         'message': f'Verification email sent to {user.email}'
+    })
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def reactivate_and_verify(request):
+    """
+    One admin action for a user deactivated for not verifying their email
+    (usually from the Reactivation Requests panel): turn the account back on,
+    restart the 7-day verification grace period (otherwise the nightly
+    deactivate_unverified_users cron would deactivate them again), clear the
+    reactivation request, and send a fresh verification email.
+    """
+    if not request.user.is_staff:
+        return Response(
+            {'error': 'You do not have permission to perform this action'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    user_id = request.data.get('user_id')
+
+    if not user_id:
+        return Response(
+            {'error': 'user_id is required'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    try:
+        user = User.objects.get(id=user_id)
+    except User.DoesNotExist:
+        return Response(
+            {'error': 'User not found'},
+            status=status.HTTP_404_NOT_FOUND
+        )
+
+    if user.is_verified:
+        return Response(
+            {'error': 'User email is already verified -- use Reactivate instead'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    user.is_active = True
+    user.verification_grace_ends = timezone.now() + timedelta(days=7)
+    user.reactivation_requested_at = None
+    user.reactivation_note = ''
+    user.save(update_fields=['is_active', 'verification_grace_ends', 'reactivation_requested_at', 'reactivation_note'])
+
+    EmailVerificationToken.objects.filter(
+        user=user,
+        is_used=False
+    ).update(is_used=True)
+
+    thread = threading.Thread(target=send_verification_email, args=(user,))
+    thread.daemon = True
+    thread.start()
+
+    return Response({
+        'message': f'{user.email} reactivated and a new verification email was sent.',
+        'user': UserSerializer(user).data,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def admin_delete_account(request):
+    """
+    Admin runs account deletion for a user -- mainly authors who asked to
+    delete their account (AuthorRequest 'delete_account'), once their author
+    business is wrapped up. Same anonymization as self-delete
+    (userApp/account_deletion.py). Super admins can't be deleted.
+    """
+    if not request.user.is_staff:
+        return Response(
+            {'error': 'You do not have permission to perform this action'},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    user_id = request.data.get('user_id')
+
+    if not user_id:
+        return Response(
+            {'error': 'user_id is required'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    try:
+        user = User.objects.get(id=user_id)
+    except User.DoesNotExist:
+        return Response(
+            {'error': 'User not found'},
+            status=status.HTTP_404_NOT_FOUND
+        )
+
+    if user.id == request.user.id:
+        return Response(
+            {'error': 'Use Delete account in your own settings instead.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    if is_super_admin(user):
+        return Response(
+            {'error': "Super admin accounts can't be deleted."},
+            status=status.HTTP_403_FORBIDDEN
+        )
+
+    email = user.email
+    anonymize_user(user)
+
+    thread = threading.Thread(target=send_account_deleted_email, args=(email,))
+    thread.daemon = True
+    thread.start()
+
+    return Response({
+        'message': f'{email} has been deleted (anonymized).',
+        'user': UserSerializer(user).data,
     })

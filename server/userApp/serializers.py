@@ -96,7 +96,7 @@ class RegisterSerializer(serializers.ModelSerializer):
 class UserProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserProfile
-        fields = ['username', 'first_name', 'last_name', 'avatar_url', 'bio', 'created_at', 'reading_theme', 'reading_font_size']
+        fields = ['username', 'first_name', 'last_name', 'avatar_url', 'bio', 'created_at', 'reading_theme', 'reading_font_size', 'shelf_sort']
 
 
 class UserWalletSerializer(serializers.ModelSerializer):
@@ -144,7 +144,7 @@ class AuthorRequestUserSerializer(serializers.ModelSerializer):
 class AuthorRequestSerializer(serializers.ModelSerializer):
     class Meta:
         model = AuthorRequest
-        fields = ['id', 'request_type', 'status', 'bio', 'genre_interest', 'writing_sample_link', 'reader_notes', 'created_at', 'updated_at']
+        fields = ['id', 'request_type', 'author_type', 'status', 'bio', 'genre_interest', 'writing_sample_link', 'reader_notes', 'created_at', 'updated_at']
 
 
 class AuthorRequestAdminSerializer(serializers.ModelSerializer):
@@ -152,7 +152,7 @@ class AuthorRequestAdminSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AuthorRequest
-        fields = ['id', 'user', 'request_type', 'status', 'bio', 'genre_interest', 'writing_sample_link', 'admin_notes', 'reader_notes', 'contact_attempted', 'created_at', 'updated_at']
+        fields = ['id', 'user', 'request_type', 'author_type', 'status', 'bio', 'genre_interest', 'writing_sample_link', 'admin_notes', 'reader_notes', 'contact_attempted', 'created_at', 'updated_at']
 
 
 class AuthorProfileDashboardSerializer(serializers.ModelSerializer):
@@ -228,7 +228,7 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['id', 'email', 'date_of_birth', 'date_joined', 'default_login_role', 'is_verified', 'profile', 'wallet', 'admin_profile', 'author_profile', 'free_author_profile', 'moderator_profile', 'referral_code', 'following_count']
+        fields = ['id', 'email', 'date_of_birth', 'date_joined', 'default_login_role', 'is_verified', 'is_active', 'reactivation_requested_at', 'reactivation_note', 'profile', 'wallet', 'admin_profile', 'author_profile', 'free_author_profile', 'moderator_profile', 'referral_code', 'following_count']
 
     def get_following_count(self, obj):
         return obj.following.count()
@@ -238,10 +238,16 @@ class ReadingPreferencesSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = UserProfile
-        fields = ['reading_theme', 'reading_font_size']
+        fields = ['reading_theme', 'reading_font_size', 'shelf_sort']
 
     def validate_reading_theme(self, value):
         valid = dict(UserProfile._meta.get_field('reading_theme').choices)
         if value not in valid:
             raise serializers.ValidationError('Invalid theme.')
+        return value
+
+    def validate_shelf_sort(self, value):
+        valid = dict(UserProfile._meta.get_field('shelf_sort').choices)
+        if value not in valid:
+            raise serializers.ValidationError('Invalid shelf sort.')
         return value

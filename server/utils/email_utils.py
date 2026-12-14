@@ -72,7 +72,8 @@ The Novel eShelf Team''',
         logger.error(f'Failed to send password reset email to {user.email}: {e}')
 
 
-def send_author_approved_email(user, request_type):
+def send_author_approved_email(user, request_type, author_type=None):
+    # author_type ('paid', 'free', 'both' or None) -- used by the rejoin email.
     if request_type == 'new_author':
         subject = 'Welcome to Novel eShelf — You are now a paid author!'
         message = f'''Congratulations!
@@ -109,15 +110,22 @@ Thank you for being part of Novel eShelf.
 The Novel eShelf Team'''
 
     elif request_type == 'rejoin_platform':
+        rejoin_as = {
+            'paid': 'a paid author',
+            'free': 'a free author',
+            'both': 'a paid and free author',
+        }.get(author_type, 'an author')
         subject = 'Welcome back to Novel eShelf!'
         message = f'''Welcome back!
 
-Your request to rejoin Novel eShelf as a paid author has been approved.
+Your request to rejoin Novel eShelf as {rejoin_as} has been approved.
+
+Your author profile is active again, and the books that were hidden when you left are visible to readers again.
 
 You can now log in and access your author dashboard at:
 {settings.FRONTEND_URL}/login
 
-Please contact admin to discuss your contract and which books will be made available again.
+If you have any questions please contact us through the admin dashboard.
 
 The Novel eShelf Team'''
 
@@ -172,6 +180,34 @@ The Novel eShelf Team''',
         logger.info(f'Author deactivated email sent to {user.email}')
     except Exception as e:
         logger.error(f'Failed to send author deactivated email to {user.email}: {e}')
+
+
+def send_account_deleted_email(email_address):
+    """
+    Confirmation after an account is deleted (anonymized). Takes the address
+    as a string because anonymize_user() replaces User.email -- callers must
+    capture it before deleting.
+    """
+    try:
+        email = EmailMessage(
+            subject='Novel eShelf — Your account has been deleted',
+            body=f'''Hi there,
+
+Your Novel eShelf account has been deleted, as you requested.
+
+Your personal information has been removed. We keep records of payments and transactions in a form that no longer identifies you where we need them for legal, tax or accounting purposes.
+
+If you didn't request this, please contact us right away by replying to this email.
+
+The Novel eShelf Team''',
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[email_address],
+            bcc=_get_bcc(),
+        )
+        email.send(fail_silently=False)
+        logger.info(f'Account deleted email sent to {email_address}')
+    except Exception as e:
+        logger.error(f'Failed to send account deleted email to {email_address}: {e}')
 
 
 def send_author_reactivated_email(user):
@@ -311,7 +347,9 @@ def _build_email_content(notification_code, user, triggered_by, context):
         ),
         'flagged_content': (
             'Novel eShelf — Flagged Content',
-            f'New flagged content requires review.\n\nType: {context.get("content_type", "Unknown")}\n\nLog in to the admin dashboard to review.'
+            f'New flagged content requires review.\n\nType: {context.get("content_type", "Unknown")}\n'
+            + (f'Book: {context.get("book_title")}\nReason: {context.get("reason", "")}\nNote: {context.get("note") or "(none)"}\nReported by: {user_email}\n' if context.get('book_title') else '')
+            + ('\nReview it in Django admin under Books → Book reports.' if context.get('book_title') else '\nLog in to the admin dashboard to review.')
         ),
         'author_deactivated': (
             'Novel eShelf — Author Deactivated',
@@ -320,6 +358,10 @@ def _build_email_content(notification_code, user, triggered_by, context):
         'author_reactivated': (
             'Novel eShelf — Author Reactivated',
             f'Author profile reactivated.\n\nAuthor: {user_email}\nReactivated by: {triggered_by_email}\n\nLog in to the admin dashboard for details.'
+        ),
+        'account_reactivation_requested': (
+            'Novel eShelf — Account Reactivation Requested',
+            f'{user_email} was deactivated for not verifying their email and has asked to be reactivated.\n\nNote from user: {context.get("note") or "(none)"}\n\nOpen Reactivation Requests on the admin dashboard to reactivate them and send a new verification email.'
         ),
     }
 
@@ -337,9 +379,14 @@ def _build_bell_message(notification_code, user, triggered_by, context):
         'author_request_status_change': f'Your author request status changed to {context.get("status", "Unknown")}',
         'book_submitted_for_approval': f'New book submitted for approval: {context.get("book_title", "Unknown")}',
         'book_status_change': f'Your book "{context.get("book_title", "Unknown")}" status changed to {context.get("status", "Unknown")}',
-        'flagged_content': f'New flagged {context.get("content_type", "content")} requires review',
+        'flagged_content': (
+            f'Book reported: {context.get("book_title")} ({context.get("reason", "")})'
+            if context.get('book_title')
+            else f'New flagged {context.get("content_type", "content")} requires review'
+        ),
         'author_deactivated': f'Author {user_email} has been deactivated',
         'author_reactivated': f'Author {user_email} has been reactivated',
+        'account_reactivation_requested': f'{user_email} requested account reactivation',
     }
 
     return messages.get(notification_code, 'You have a new notification')

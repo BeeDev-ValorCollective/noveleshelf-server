@@ -21,4 +21,6 @@ urlpatterns = [
     path('books/approve/', admin_views.approve_book),
     path('books/request-changes/', admin_views.request_changes),
     path('books/reject/', admin_views.reject_book),
+    path('reports/', admin_views.list_book_reports),
+    path('reports/update/', admin_views.update_book_report),
 ]

@@ -3,7 +3,7 @@ from booksApp.models import (
     Genre, ContentRating, RelationshipTag, Keyword,
     Book, BookPage, BookGenre, BookRelationshipTag, BookKeyword,
     Chapter, BookReview, ChapterComment,
-    UserBook, UserReadingProgress
+    UserBook, UserReadingProgress, BookReport
 )
 from currencyApp.serializers import FoundingAuthorBadgeSerializer
 from django.contrib.auth import get_user_model
@@ -161,7 +161,7 @@ class BookAdminSerializer(serializers.ModelSerializer):
         model = Book
         fields = [
             'id', 'title', 'description', 'cover_image', 'content_rating',
-            'book_tier', 'status', 'is_visible', 'is_featured', 'is_new',
+            'book_tier', 'status', 'is_visible', 'hidden_reason', 'is_featured', 'is_new',
             'is_complete', 'free_chapters', 'has_pending_changes', 'submitted_at',
             'admin_notes', 'reader_notes', 'author', 'genres', 'relationship_tags',
             'keywords', 'pages', 'chapters', 'chapter_count',
@@ -228,3 +228,64 @@ class UserReadingProgressSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserReadingProgress
         fields = ['id', 'book', 'chapter', 'is_unlocked', 'unlocked_at', 'unlock_currency_type', 'is_read', 'read_at']
+
+class BookReportAdminSerializer(serializers.ModelSerializer):
+    """Admin Reports page (Vite /admin/reports). Book + author context so admins can act from the report."""
+    reason_label = serializers.CharField(source='get_reason_display', read_only=True)
+    status_label = serializers.CharField(source='get_status_display', read_only=True)
+    reporter_email = serializers.SerializerMethodField()
+    book = serializers.SerializerMethodField()
+    author = serializers.SerializerMethodField()
+    open_reports_on_book = serializers.SerializerMethodField()
+    author_blocked_by_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BookReport
+        fields = [
+            'id', 'reason', 'reason_label', 'note', 'status', 'status_label',
+            'admin_notes', 'reporter_email', 'book', 'author',
+            'open_reports_on_book', 'author_blocked_by_count',
+            'created_at', 'updated_at',
+        ]
+
+    def get_reporter_email(self, obj):
+        return obj.reporter.email if obj.reporter else '(deleted account)'
+
+    def get_book(self, obj):
+        book = obj.book
+        return {
+            'id': book.id,
+            'title': book.title,
+            'status': book.status,
+            'is_visible': book.is_visible,
+            'hidden_reason': book.hidden_reason,
+            'content_rating': (
+                {'id': book.content_rating.id, 'code': book.content_rating.code, 'name': book.content_rating.name}
+                if book.content_rating else None
+            ),
+        }
+
+    def _profile(self, obj):
+        return obj.book.author_profile or obj.book.free_author_profile
+
+    def get_author(self, obj):
+        profile = self._profile(obj)
+        if not profile:
+            return None
+        return {
+            'user_id': profile.user_id,
+            'email': profile.user.email,
+            'pen_name': profile.pen_name,
+            'author_username': profile.author_username,
+            'author_type': 'paid' if obj.book.author_profile else 'free',
+            'is_active': profile.is_active,
+        }
+
+    def get_open_reports_on_book(self, obj):
+        return obj.book.reports.filter(status='open').count()
+
+    def get_author_blocked_by_count(self, obj):
+        # A signal, not a verdict: how many readers blocked this author.
+        from userApp.models import UserBlock
+        profile = self._profile(obj)
+        return UserBlock.objects.filter(blocked_id=profile.user_id).count() if profile else 0

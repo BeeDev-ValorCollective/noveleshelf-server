@@ -8,6 +8,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 from urllib.parse import quote
+from utils.verification import verification_required_response
 
 from currencyApp.views.reward_views import credit_quill_purchase
 from currencyApp.models import QuillBundle, QuillPurchase
@@ -26,6 +27,10 @@ def list_quill_bundles(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def create_quill_checkout(request):
+    # Buying currency requires a verified email (bundles list stays public).
+    if not request.user.is_verified:
+        return verification_required_response('buy Quills')
+
     bundle_id = request.data.get('bundle_id')
     return_path = request.data.get('return_path', '')
 
