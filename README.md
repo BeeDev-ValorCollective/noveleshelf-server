@@ -52,9 +52,10 @@ source /home/noveleshelf/virtualenv/public_html/api/3.10/bin/activate && cd /hom
 ## Getting Started
 
 ### Django API
+Use **Python 3.12** to match production (3.12.3 on the DigitalOcean server).
 ```bash
 cd server
-python -m venv venv
+python3.12 -m venv venv
 source venv/bin/activate  # Mac/Linux (windows = venv/Scripts/activate)
 pip install -r requirements.txt
 touch .env      # copy on drive update local mysql password

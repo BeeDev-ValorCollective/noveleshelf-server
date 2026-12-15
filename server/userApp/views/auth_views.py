@@ -12,7 +12,7 @@ from currencyApp.views.reward_views import (
     release_pending_login_rewards,
 )
 from statsApp.utils import record_daily_activity
-from statsApp.utils import record_daily_activity
+from statsApp.utils import record_daily_activity, touch_session
 from django.utils import timezone
 import threading
 import secrets
@@ -127,6 +127,9 @@ def me(request):
     process_daily_login_reward(request.user)
     platform = request.headers.get('X-Client-Platform', 'unknown')
     record_daily_activity(request.user, 'login', platform=platform)
+    # /me/ fires many times per app open, so "logins" are counted as
+    # session starts (UserSession), not /me/ calls.
+    touch_session(request.user, platform=platform)
     serializer = UserSerializer(request.user)
     return Response(serializer.data)
 

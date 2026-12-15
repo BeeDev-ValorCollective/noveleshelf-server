@@ -13,7 +13,7 @@ from booksApp.serializers.reader_serializers import (
 from booksApp.views.public_views import format_book_summary
 from userApp.models import UserWallet
 from currencyApp.models import Transaction
-from statsApp.utils import record_daily_activity, log_event
+from statsApp.utils import record_daily_activity, log_event, log_read, touch_session
 from booksApp.platform_filters import platform_hides_book
 from utils.verification import verification_required_response
 
@@ -356,6 +356,12 @@ def chapter_read(request, chapter_id):
             )
             UserBook.objects.get_or_create(user=request.user, book=chapter.book)
             record_daily_activity(request.user, 'read', platform=request.headers.get('X-Client-Platform', 'unknown'))
+
+        # One ReadEvent per chapter served, and keep the reader's session
+        # alive (see statsApp/utils.py). Both never raise.
+        read_platform = request.headers.get('X-Client-Platform', 'unknown')
+        log_read(request.user, chapter, platform=read_platform)
+        touch_session(request.user, platform=read_platform)
 
         serializer = ChapterReadSerializer(chapter)
         return Response(serializer.data)

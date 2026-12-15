@@ -1,5 +1,6 @@
 # statsApp/models.py
 from django.db import models
+from django.utils import timezone
 
 
 class DailyActivity(models.Model):
@@ -81,3 +82,107 @@ class Event(models.Model):
 
     def __str__(self):
         return f'{self.user.email if self.user else "anon"} — {self.event_type} — {self.platform} — {self.created_at}'
+
+class UserSession(models.Model):
+    """
+    One row per visit: a run of activity on one platform with no gap longer
+    than SESSION_IDLE_TIMEOUT (30 min, statsApp/utils.py). Opened and kept
+    alive by touch_session() -- currently called from /me/ and chapter_read.
+
+    Session starts are the "login" metric (/me/ fires many times per app
+    open, so it can't be counted directly). started_at gives peak
+    times/days and DAU/WAU/MAU; last_seen_at - started_at is an approximate
+    session length -- only as precise as the requests that touch it (a
+    reader sitting on one long chapter makes no calls until the next one).
+
+    user is SET_NULL so platform-level history survives a user row being
+    removed (account deletion anonymizes rather than deletes, but this
+    keeps the totals safe either way).
+    """
+    user = models.ForeignKey(
+        'userApp.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='sessions',
+    )
+    platform = models.CharField(max_length=20, default='unknown')
+    # default (not auto_now_add) so touch_session() can stamp started_at and
+    # last_seen_at with the same instant on a new session.
+    started_at = models.DateTimeField(default=timezone.now)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ['-started_at']
+        verbose_name = 'User Session'
+        verbose_name_plural = 'User Sessions'
+        indexes = [
+            # touch_session(): "latest session for this user on this platform"
+            models.Index(fields=['user', 'platform', '-last_seen_at']),
+            # platform-wide reporting by time (peak times, DAU/WAU/MAU)
+            models.Index(fields=['started_at']),
+            models.Index(fields=['platform', 'started_at']),
+        ]
+
+    def __str__(self):
+        return f'{self.user.email if self.user else "anon"} — {self.platform} — {self.started_at}'
+
+
+class ReadEvent(models.Model):
+    """
+    One row per chapter open (and, later, per chapter completion). Kept out
+    of the generic Event table on purpose: author stats and drop-off filter
+    by book/chapter, which needs real indexed FKs -- Event's JSON metadata
+    can't be indexed well in MySQL and would slow down as volume grows.
+
+    kind:
+        'open'     -> chapter content was served (chapter_read). Logged today.
+        'complete' -> reader reached the end of the chapter. Reserved for a
+                      future client signal -- no migration needed to add it.
+
+    One 'open' per chapter fetch: Expo's useReadingSession caches each
+    chapter for the reading session, so a row is one real open, not a
+    re-render.
+    """
+    KIND_CHOICES = [
+        ('open', 'Opened'),
+        ('complete', 'Completed'),
+    ]
+
+    user = models.ForeignKey(
+        'userApp.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='read_events',
+    )
+    book = models.ForeignKey(
+        'booksApp.Book',
+        on_delete=models.CASCADE,
+        related_name='read_events',
+    )
+    # SET_NULL so book-level totals survive a chapter being deleted.
+    chapter = models.ForeignKey(
+        'booksApp.Chapter',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='read_events',
+    )
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default='open')
+    platform = models.CharField(max_length=20, default='unknown')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'Read Event'
+        verbose_name_plural = 'Read Events'
+        indexes = [
+            models.Index(fields=['book', 'kind', 'created_at']),
+            models.Index(fields=['chapter', 'kind', 'created_at']),
+            models.Index(fields=['user', 'created_at']),
+            models.Index(fields=['created_at']),
+        ]
+
+    def __str__(self):
+        return f'{self.user.email if self.user else "anon"} — {self.kind} — chapter {self.chapter_id} — {self.created_at}'
