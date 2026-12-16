@@ -70,7 +70,7 @@ class AuthHandoffTokenAdmin(admin.ModelAdmin):
 
 class UserAdmin(BaseUserAdmin):
     ordering = ['email']
-    list_display = ['email', 'date_of_birth', 'is_staff', 'is_superuser', 'default_login_role']
+    list_display = ['email', 'date_of_birth', 'is_verified', 'default_login_role']
     inlines = [UserProfileInline, UserWalletInline, AdminProfileInline, AuthorProfileInline, FreeAuthorProfileInline, ModeratorProfileInline, UserFollowAuthorInline]
 
     fieldsets = (
@@ -78,6 +78,7 @@ class UserAdmin(BaseUserAdmin):
         ('Personal info', {'fields': ('date_of_birth', 'default_login_role')}),
         ('Verification', {'fields': ('is_verified', 'verification_grace_ends')}),
         ('Permissions', {'fields': ('is_active', 'is_staff', 'is_superuser', 'groups', 'user_permissions')}),
+        ('Stats', {'fields': ('exclude_from_stats',)}),
         ('Important dates', {'fields': ('last_login', 'date_joined')}),
     )
 
@@ -89,6 +90,7 @@ class UserAdmin(BaseUserAdmin):
     )
 
     search_fields = ['email']
+    list_filter = BaseUserAdmin.list_filter + ('exclude_from_stats',)
     filter_horizontal = ('groups', 'user_permissions',)
 
 

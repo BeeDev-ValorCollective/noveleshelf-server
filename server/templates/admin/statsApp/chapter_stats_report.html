@@ -1,0 +1,95 @@
+{% extends "admin/base_site.html" %}
+{% comment %}
+  Chapter stats report -- rendered by statsApp/admin.py ChapterStatsReportAdmin.
+  Context: form, columns, label_count, rows [{labels, metrics}], totals,
+  start, end, group_by, export_query, now_utc.
+{% endcomment %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <style>
+    .stats-filters { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; margin-bottom: 16px; }
+    .stats-filters label { display: block; font-weight: bold; margin-bottom: 4px; }
+    .stats-note { color: var(--body-quiet-color, #666); margin: 8px 0 16px; }
+    .stats-table td.num, .stats-table th.num { text-align: right; }
+    .stats-table tr.totals td { font-weight: bold; border-top: 2px solid var(--hairline-color, #ccc); }
+  </style>
+{% endblock %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">Home</a>
+    &rsaquo; <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a>
+    &rsaquo; {{ title }}
+  </div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+
+  <form method="get" class="stats-filters">
+    {% for field in form %}
+      <div>
+        <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+        {{ field }}
+        {% if field.errors %}<div class="errornote">{{ field.errors|join:" " }}</div>{% endif %}
+      </div>
+    {% endfor %}
+    <div>
+      <input type="submit" value="Run report" class="default">
+    </div>
+  </form>
+
+  {% if form.non_field_errors %}
+    <p class="errornote">{{ form.non_field_errors|join:" " }}</p>
+  {% endif %}
+
+  <p class="stats-note">
+    All dates and times are UTC. Now: {{ now_utc|date:"Y-m-d H:i" }} UTC.
+    {% if columns %}
+      Range:
+      {% if start %}{{ start|date:"Y-m-d H:i" }}{% else %}the beginning{% endif %}
+      up to (not including)
+      {% if end %}{{ end|date:"Y-m-d H:i" }}{% else %}now{% endif %}.
+      Spending is dated by unlock, reads by when the chapter was read.
+    {% endif %}
+  </p>
+
+  {% if columns %}
+    <p><a class="button" href="?{{ export_query }}">Export CSV</a></p>
+
+    <table class="stats-table">
+      <thead>
+        <tr>
+          {% for col in columns %}
+            <th{% if forloop.counter > label_count %} class="num"{% endif %}>{{ col }}</th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr>
+            {% for cell in row.labels %}<td>{{ cell }}</td>{% endfor %}
+            {% for cell in row.metrics %}<td class="num">{{ cell }}</td>{% endfor %}
+          </tr>
+        {% empty %}
+          {% if group_by %}
+            <tr><td colspan="{{ columns|length }}">No activity in this range.</td></tr>
+          {% endif %}
+        {% endfor %}
+        <tr class="totals">
+          {% if label_count %}
+            <td colspan="{{ label_count }}">Total</td>
+          {% endif %}
+          {% for cell in totals %}<td class="num">{{ cell }}</td>{% endfor %}
+        </tr>
+      </tbody>
+    </table>
+    <p class="stats-note">
+      Readers in the total row are distinct across the whole range, so they can be
+      lower than the sum of the rows (one reader can read several books).
+    </p>
+  {% endif %}
+
+</div>
+{% endblock %}

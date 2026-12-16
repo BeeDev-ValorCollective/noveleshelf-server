@@ -12,7 +12,7 @@ from currencyApp.views.reward_views import (
     release_pending_login_rewards,
 )
 from statsApp.utils import record_daily_activity
-from statsApp.utils import record_daily_activity, touch_session
+from statsApp.utils import record_daily_activity, touch_session, start_handoff_session
 from django.utils import timezone
 import threading
 import secrets
@@ -417,6 +417,11 @@ def exchange_handoff_token(request):
 
     user = handoff.user
     refresh = RefreshToken.for_user(user)
+
+    # Start the receiving app's session linked to the one the user came from,
+    # so stats can show the handoff without counting it as a second visit.
+    # Never raises (statsApp/utils.py).
+    start_handoff_session(user, platform=request.headers.get('X-Client-Platform', 'unknown'))
 
     return Response({
         'user': UserSerializer(user).data,

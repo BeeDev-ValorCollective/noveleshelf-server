@@ -56,6 +56,12 @@ class User(AbstractUser):
     admin_agreed_to_terms = models.BooleanField(default=False)
     admin_agreed_at = models.DateTimeField(null=True, blank=True)
 
+    # Test/internal account (BeeDev, NES team, app-review demo reader). New
+    # statsApp sessions/read events from this user start flagged is_test, and
+    # the spending/reading reports leave out their unlocks and reads.
+    # Individual session/read rows can still be re-marked in Django admin.
+    exclude_from_stats = models.BooleanField(default=False)
+
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = []
 

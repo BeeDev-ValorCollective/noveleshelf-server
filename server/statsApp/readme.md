@@ -26,7 +26,7 @@ Models:
 - `UserSession` — one row per visit per platform (`touch_session()`); see [Sessions](#sessions).
 - `ReadEvent` — one row per chapter served (`log_read()`); see [Read events](#read-events).
 
-All four are read-only in Django admin. The admin endpoints below query `currencyApp.Transaction`. A future analytics feature (site visit / ad-source tracking) is planned to live here as well.
+All four are read-only in Django admin. `ChapterStatsReport` is a proxy of `booksApp.UserReadingProgress` (no table) that only exists to give the [chapter stats report](#django-admin-chapter-stats-report) its admin entry and permission. The admin endpoints below query `currencyApp.Transaction`. A future analytics feature (site visit / ad-source tracking) is planned to live here as well.
 
 ---
 
@@ -52,6 +52,47 @@ All four run in their own savepoint and never raise — a failure is logged to t
 - Expo caches each chapter for the reading session, so one row is one real open.
 - `kind='complete'` is reserved for a future end-of-chapter signal from the client — no migration needed.
 - Indexed on book/chapter + kind + time for author stats and drop-off; `user` and `chapter` are `SET_NULL` so totals survive deletions.
+
+---
+
+## Reporting periods (`periods.py`)
+
+All stats are in UTC (`settings.TIME_ZONE = 'UTC'`), so a month is the same calendar month for every author and reader. Screens should show a note with the current UTC time and the viewer's offset (the browser can work out the offset).
+
+- `period_range(period, now=None)` — `current_month`, `last_month`, `ytd`, `lifetime` → `(start, end)`.
+- `date_range(date_from, date_to)` — custom inclusive day range (takes `date` objects) → `(start, end)`, with `end` at 00:00 the day after `date_to`.
+- Ranges are `[start, end)` — filter with `__gte=start, __lt=end`. `None` means no bound (`lifetime` is `(None, None)`). Unknown period or `date_from > date_to` raises `ValueError`.
+
+---
+
+## Spending + reading queries (`services/spending.py`)
+
+The single source for chapter spending and reads — admin reports, author stats and reader stats all call these, so the numbers always agree. Reads `booksApp.UserReadingProgress` (one row per reader per chapter), not `currencyApp.Transaction`, because unlock transactions don't link to a book or chapter.
+
+| Function | Dated by | Metrics |
+|---|---|---|
+| `spending_summary()` | `unlocked_at` | `black_ink`, `gold_ink`, `quills`, `paid_unlocks`, `free_unlocks` |
+| `reading_summary()` | `read_at` | `reads` (unique chapter reads), `readers` (distinct) |
+
+Both take `start`, `end` (from `periods.py`), `group_by` (`None` → one totals dict; `author`, `book`, `chapter`, `user`, `day` → list of rows) and any of the filters `author_profile_id`, `free_author_profile_id`, `book_id`, `chapter_id`, `user_id`. One query each.
+
+- Separate dates on purpose: a chapter unlocked in November and read in December is November spending and a December read.
+- `reads` counts each reader once per chapter — re-reads aren't counted. Every open is in `ReadEvent` (since 2026-12-15).
+- `author` rows return both the paid and free profile fields (`*_id`, `pen_name`, `author_username`); the unused set is `None`. Show `pen_name`, falling back to `author_username`.
+- Free-author books never cost anything: spending is always 0 and every unlock is a free unlock, created automatically on first read.
+- Backed by `UserReadingProgress` indexes on `(book, unlocked_at)`, `(book, read_at)` and `(user, unlocked_at)` (booksApp migration 0010).
+
+---
+
+## Django admin: Chapter stats report
+
+Django admin → **Stats → Chapter stats reports**. The interim way to view spending and reading numbers while we decide what each role's screens show (`ChapterStatsReportAdmin` in `admin.py`, template `templates/admin/statsApp/chapter_stats_report.html`).
+
+- **Filters:** period (current month, last month, YTD, lifetime, or custom dates), author (paid or free), book, user email. Group by: totals only, author, book (default), chapter, user, or day.
+- **Columns:** Black Ink / Gold Ink / Quills spent, paid unlocks, free unlocks, reads, readers — spending and reading merged per row, missing values shown as 0.
+- **Totals row** comes from ungrouped queries, so total readers are distinct across the range (can be lower than the sum of rows).
+- **Export CSV** downloads the same rows plus the total.
+- **Access:** superusers, and staff in a group granted "Can view chapter stats report". Read-only.
 
 ---
 
@@ -177,8 +218,7 @@ GET /api/stats/admin/transactions/totals/
 
 > Things known to be missing or not yet decided — not blockers for current testing, but worth tracking.
 
-- **Author stats** — not designed yet. Likely candidates: earnings over time, most-read chapters, follower counts.
-- **Reader stats** — not designed yet. Likely candidates: books in library, chapters read, currency spent.
+- **Author / reader / admin stats screens** — the shared queries above are built; role endpoints and Vite/Expo screens wait until what each role sees is decided. Author stats are first (client confirmed current month / last month / YTD / lifetime). The Django admin chapter stats report is the interim way to view the numbers.
 - **Rollups + retention** — dashboards should read nightly rollups (by hour/day/book), not the raw `ReadEvent`/`UserSession` tables. Raw-row retention is a client decision (recommended: 13 months raw, rollups kept). Not built.
 - **Precise session length / chapter completion** — would need a client heartbeat or end-of-chapter call into `touch_session()` / `log_read(kind='complete')`.
 - **Site analytics / ad attribution** — separate, larger feature (UTM tracking, landing page visits, signup source attribution) discussed with the client but deliberately deferred. Will likely require its own model(s) and a public (unauthenticated) tracking endpoint, in addition to admin-facing reporting views.

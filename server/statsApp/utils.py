@@ -66,7 +66,7 @@ def log_event(user, event_type, platform='unknown', **metadata):
         logger.exception('log_event failed (%s)', event_type)
 
 
-def touch_session(user, platform='unknown'):
+def touch_session(user, platform='unknown', continued_from=None):
     """
     Start or extend the user's session on this platform. Call it from any
     request that means "the user is here" (today: /me/ and chapter_read).
@@ -74,6 +74,13 @@ def touch_session(user, platform='unknown'):
     - Latest session on this platform seen within SESSION_IDLE_TIMEOUT ->
       bump last_seen_at (at most once per SESSION_TOUCH_INTERVAL).
     - Otherwise -> create a new session. A new row == one "login".
+
+    continued_from: the session on another app this one was handed off from
+    (see start_handoff_session). Only applied when a new session is created --
+    if the user already had an active session on this platform, it's just
+    extended and the handoff isn't linked.
+
+    New sessions start with is_test = user.exclude_from_stats.
 
     The bump is a conditional UPDATE (filtered on last_seen_at) rather than
     a locked read-modify-write, so concurrent requests don't block each
@@ -107,10 +114,41 @@ def touch_session(user, platform='unknown'):
                 platform=platform,
                 started_at=now,
                 last_seen_at=now,
+                is_test=user.exclude_from_stats,
+                continued_from=continued_from,
             )
     except Exception:
         logger.exception('touch_session failed (%s)', platform)
         return None
+
+
+def start_handoff_session(user, platform='unknown'):
+    """
+    Called from exchange_handoff_token: the user was just handed from one app
+    to the other (e.g. Expo -> Vite to buy Quills). Starts (or extends) their
+    session on the receiving platform, linked to their most recent active
+    session on any other platform -- the one that created the handoff token.
+    Never raises.
+    """
+    if not user or not user.is_authenticated:
+        return None
+
+    try:
+        source = (
+            UserSession.objects
+            .filter(
+                user=user,
+                last_seen_at__gte=timezone.now() - SESSION_IDLE_TIMEOUT,
+            )
+            .exclude(platform=platform)
+            .order_by('-last_seen_at')
+            .first()
+        )
+    except Exception:
+        logger.exception('start_handoff_session lookup failed (%s)', platform)
+        source = None
+
+    return touch_session(user, platform=platform, continued_from=source)
 
 
 def log_read(user, chapter, platform='unknown', kind='open'):
@@ -121,12 +159,14 @@ def log_read(user, chapter, platform='unknown', kind='open'):
     """
     try:
         with transaction.atomic():
+            is_real_user = bool(user and user.is_authenticated)
             ReadEvent.objects.create(
-                user=user if user and user.is_authenticated else None,
+                user=user if is_real_user else None,
                 book_id=chapter.book_id,
                 chapter=chapter,
                 kind=kind,
                 platform=platform,
+                is_test=user.exclude_from_stats if is_real_user else False,
             )
     except Exception:
         logger.exception('log_read failed (chapter %s, %s)', getattr(chapter, 'id', None), kind)

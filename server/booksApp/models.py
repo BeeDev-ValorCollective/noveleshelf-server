@@ -313,6 +313,13 @@ class UserReadingProgress(models.Model):
 
     class Meta:
         unique_together = ('user', 'chapter')
+        # Date-range stats (statsApp/services/spending.py) filter by book or
+        # user plus unlocked_at / read_at.
+        indexes = [
+            models.Index(fields=['book', 'unlocked_at']),
+            models.Index(fields=['book', 'read_at']),
+            models.Index(fields=['user', 'unlocked_at']),
+        ]
 
     def __str__(self):
         return f'{self.user.email} - {self.book.title} - Chapter {self.chapter.chapter_number}'

@@ -2,6 +2,8 @@
 from django.db import models
 from django.utils import timezone
 
+from booksApp.models import UserReadingProgress
+
 
 class DailyActivity(models.Model):
     """
@@ -111,16 +113,36 @@ class UserSession(models.Model):
     # last_seen_at with the same instant on a new session.
     started_at = models.DateTimeField(default=timezone.now)
     last_seen_at = models.DateTimeField(default=timezone.now)
+    # Defaults from User.exclude_from_stats when the row is created; can be
+    # re-marked in Django admin ("Mark as test" / "Mark as real" actions).
+    is_test = models.BooleanField(default=False)
+    # Set when this session started through an app-to-app handoff
+    # (exchange_handoff_token) -- points at the session the user came from.
+    # Reports count sessions without it as visits ("logins") and sessions
+    # with it as handoffs, so one visit across two apps isn't counted twice.
+    continued_from = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='continued_by',
+    )
 
     class Meta:
         ordering = ['-started_at']
         verbose_name = 'User Session'
         verbose_name_plural = 'User Sessions'
+        # Lets a staff group use the Mark as test / Mark as real admin
+        # actions on sessions and read events (superusers always can).
+        permissions = [
+            ('flag_test_data', 'Can mark stats data as test or real'),
+        ]
         indexes = [
             # touch_session(): "latest session for this user on this platform"
             models.Index(fields=['user', 'platform', '-last_seen_at']),
             # platform-wide reporting by time (peak times, DAU/WAU/MAU)
             models.Index(fields=['started_at']),
+            models.Index(fields=['is_test', 'started_at']),
             models.Index(fields=['platform', 'started_at']),
         ]
 
@@ -171,6 +193,8 @@ class ReadEvent(models.Model):
     )
     kind = models.CharField(max_length=10, choices=KIND_CHOICES, default='open')
     platform = models.CharField(max_length=20, default='unknown')
+    # Defaults from User.exclude_from_stats; re-markable in Django admin.
+    is_test = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -186,3 +210,19 @@ class ReadEvent(models.Model):
 
     def __str__(self):
         return f'{self.user.email if self.user else "anon"} — {self.kind} — chapter {self.chapter_id} — {self.created_at}'
+
+
+class ChapterStatsReport(UserReadingProgress):
+    """
+    Proxy (no table) that gives the Django admin chapter spending/reading
+    report a sidebar entry and its own "Can view" permission -- grant it to a
+    staff group to share the report. The admin replaces the list page with
+    the report (statsApp/admin.py, ChapterStatsReportAdmin); the numbers come
+    from statsApp/services/spending.py.
+
+    Interim view while we decide what each role's screens show.
+    """
+    class Meta:
+        proxy = True
+        verbose_name = 'Chapter stats report'
+        verbose_name_plural = 'Chapter stats reports'
